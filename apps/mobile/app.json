@@ -1,0 +1,64 @@
+{
+  "expo": {
+    "name": "ScanTrack",
+    "slug": "scantrack-parcel-scanner",
+    "version": "2.4.0",
+    "orientation": "portrait",
+    "scheme": "scantrack",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "splash": {
+      "backgroundColor": "#0B0F14"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.scantrack.parcelscanner",
+      "infoPlist": {
+        "NSCameraUsageDescription": "ScanTrack needs camera access for continuous barcode/QR scanning and parcel label photo capture.",
+        "NSPhotoLibraryAddUsageDescription": "ScanTrack saves parcel label photos to your device when requested."
+      }
+    },
+    "android": {
+      "package": "com.scantrack.parcelscanner",
+      "adaptiveIcon": {
+        "backgroundColor": "#10B981"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.VIBRATE",
+        "android.permission.READ_MEDIA_IMAGES"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-font",
+      "expo-audio",
+      [
+        "react-native-vision-camera",
+        {
+          "cameraPermissionText": "ScanTrack uses your camera to scan parcel QR/barcodes and capture label photos.",
+          "enableCodeScanner": true
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow ScanTrack to save captured parcel label images.",
+          "savePhotosPermission": "Allow ScanTrack to save parcel label photos to your gallery."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "origin": false
+      },
+      "eas": {
+        "projectId": "00000000-0000-0000-0000-000000000000"
+      }
+    }
+  }
+}

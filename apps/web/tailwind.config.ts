@@ -1,0 +1,60 @@
+import type { Config } from 'tailwindcss';
+
+const config: Config = {
+  content: ['./src/**/*.{js,ts,jsx,tsx,mdx}'],
+  theme: {
+    extend: {
+      colors: {
+        emerald: '#10B981',
+        'on-emerald': '#002113',
+        'emerald-tint': '#ECFDF5',
+        'on-emerald-tint': '#065F46',
+        duplicate: '#EF4444',
+        'on-duplicate': '#1C1C1C',
+        'duplicate-tint': '#FEF2F2',
+        'on-duplicate-tint': '#991B1B',
+        warning: '#F59E0B',
+        'on-warning': '#1C1917',
+        'warning-tint': '#FFFBEB',
+        'on-warning-tint': '#92400E',
+        'light-primary': '#006C49',
+        'light-on-primary': '#FFFFFF',
+        'light-secondary': '#1E293B',
+        'light-on-secondary': '#FFFFFF',
+        'light-surface': '#F8FAFC',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F1F5F9',
+        'light-surface-container': '#E2E8F0',
+        'light-surface-container-high': '#CBD5E1',
+        'light-on-surface': '#0F172A',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#94A3B8',
+        'light-outline-variant': '#E2E8F0',
+        'light-error': '#DC2626',
+        'dark-surface': '#0B0F14',
+        'dark-surface-container-low': '#121821',
+        'dark-surface-container': '#1A222E',
+        'dark-surface-container-high': '#253041',
+        'dark-on-surface': '#F8FAFC',
+        'dark-on-surface-variant': '#94A3B8',
+        'dark-outline': '#475569',
+        'dark-outline-variant': '#1E293B',
+        'dark-error': '#F87171',
+      },
+      fontFamily: {
+        sans: ['var(--font-inter)', 'system-ui', 'sans-serif'],
+        mono: ['var(--font-jetbrains-mono)', 'monospace'],
+      },
+      borderRadius: {
+        sm: '6px',
+        DEFAULT: '12px',
+        md: '12px',
+        lg: '16px',
+        xl: '20px',
+      },
+    },
+  },
+  plugins: [],
+};
+
+export default config;

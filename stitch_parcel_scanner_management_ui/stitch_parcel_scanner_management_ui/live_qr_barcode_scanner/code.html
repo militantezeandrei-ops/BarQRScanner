@@ -1,0 +1,264 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Live QR &amp; Barcode Scanner — ScanTrack</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'emerald': '#10B981',
+        'on-emerald': '#002113',
+        'emerald-tint': '#ECFDF5',
+        'on-emerald-tint': '#065F46',
+        'duplicate': '#EF4444',
+        'on-duplicate': '#1C1C1C',
+        'duplicate-tint': '#FEF2F2',
+        'on-duplicate-tint': '#991B1B',
+        'warning': '#F59E0B',
+        'on-warning': '#1C1917',
+        'warning-tint': '#FFFBEB',
+        'on-warning-tint': '#92400E',
+        'light-primary': '#006C49',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#BEFFDB',
+        'light-on-primary-container': '#002113',
+        'light-secondary': '#1E293B',
+        'light-on-secondary': '#FFFFFF',
+        'light-surface': '#F8FAFC',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F1F5F9',
+        'light-surface-container': '#E2E8F0',
+        'light-surface-container-high': '#CBD5E1',
+        'light-on-surface': '#0F172A',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#94A3B8',
+        'light-outline-variant': '#E2E8F0',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'dark-primary': '#10B981',
+        'dark-on-primary': '#002113',
+        'dark-primary-container': '#005236',
+        'dark-on-primary-container': '#BEFFDB',
+        'dark-secondary': '#94A3B8',
+        'dark-on-secondary': '#0F172A',
+        'dark-surface': '#0B0F14',
+        'dark-surface-container-lowest': '#06090D',
+        'dark-surface-container-low': '#121821',
+        'dark-surface-container': '#1A222E',
+        'dark-surface-container-high': '#253041',
+        'dark-on-surface': '#F8FAFC',
+        'dark-on-surface-variant': '#94A3B8',
+        'dark-outline': '#475569',
+        'dark-outline-variant': '#1E293B',
+        'dark-error': '#F87171',
+        'dark-on-error': '#450A0A',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '48px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'headline-lg-mobile': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-lg': ['16px', { lineHeight: '22px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-dark-surface text-dark-on-surface font-body antialiased">
+  <div class="min-h-[884px] max-w-md mx-auto relative flex flex-col justify-between bg-dark-surface pb-20 overflow-hidden" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Full-screen Live Camera Preview Background -->
+    <div class="absolute inset-0 z-0">
+      <img src="images/image_1.png" alt="Live camera viewfinder focused on parcel shipping label" class="w-full h-full object-cover opacity-80">
+      <div class="absolute inset-0 bg-dark-surface/50"></div>
+    </div>
+
+    <!-- Top Scanner HUD -->
+    <header class="relative z-10 px-page-margin pt-gutter-md pb-gutter-sm flex flex-col gap-gutter-sm bg-dark-surface/80 border-b border-dark-outline-variant">
+      <div class="flex items-center justify-between gap-gutter-sm">
+        <!-- Continuous Mode + Audio Indicators -->
+        <div class="flex items-center gap-gutter-sm">
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-emerald text-on-emerald">
+            <span class="w-2 h-2 rounded-full bg-on-emerald" aria-hidden="true"></span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">AUTO SCAN</span>
+          </span>
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-dark-surface-container text-dark-on-surface" title="Success bell &amp; duplicate alert active">
+            <span class="material-symbols-outlined text-label-md text-emerald" aria-hidden="true">notifications_active</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Bell ON</span>
+          </span>
+        </div>
+
+        <!-- Settings & Pause/Resume -->
+        <div class="flex items-center gap-gutter-sm">
+          <button id="pause-btn" type="button" onclick="const s=this.querySelector(&#39;span:last-child&#39;); const i=this.querySelector(&#39;span:first-child&#39;); if(s.textContent===&#39;Pause&#39;){s.textContent=&#39;Resume&#39;; i.textContent=&#39;play_arrow&#39;;}else{s.textContent=&#39;Pause&#39;; i.textContent=&#39;pause&#39;;}" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-dark-surface-container-high text-dark-on-surface border border-dark-outline">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">pause</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Pause</span>
+          </button>
+          <a href="#scanner-settings" aria-label="Scanner settings" class="w-9 h-9 rounded-full bg-dark-surface-container flex items-center justify-center text-dark-on-surface border border-dark-outline-variant">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">tune</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Prominent Scan Counter Row -->
+      <div class="flex items-center justify-between bg-dark-surface-container-low rounded-md px-gutter-md py-gutter-sm border border-dark-outline-variant">
+        <div class="flex items-center gap-gutter-sm">
+          <span data-design-text-token="headline-lg-mobile" class="font-headline text-headline-lg-mobile text-emerald tabular-nums">1,284</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant">SCANNED · BATCH #B-402</span>
+        </div>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-error tabular-nums">19 DUP</span>
+      </div>
+    </header>
+
+    <!-- Center Camera Reticle & Hardware Controls -->
+    <main class="relative z-10 flex-1 flex flex-col items-center justify-center px-page-margin gap-gutter-lg py-gutter-lg">
+      <!-- Autofocus & Label Frame Reticle -->
+      <div class="w-full max-w-xs aspect-[4/3] relative rounded-lg border-2 border-emerald bg-dark-surface/10 flex flex-col items-center justify-between p-gutter-md">
+        <div class="w-full flex items-center justify-between">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-gutter-xs rounded-sm bg-dark-surface/85 text-emerald">AF LOCKED</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-gutter-xs rounded-sm bg-dark-surface/85 text-dark-on-surface">FULL LABEL</span>
+        </div>
+        <div class="w-12 h-0.5 bg-emerald/80 rounded-full"></div>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm px-gutter-sm py-gutter-xs rounded-sm bg-dark-surface/85 text-dark-on-surface">Point at barcode or QR — auto-captures</span>
+      </div>
+
+      <!-- Immediate Detection Banner -->
+      <div class="w-full bg-emerald text-on-emerald rounded-md px-gutter-md py-gutter-sm shadow-md flex items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm min-w-0">
+          <span class="material-symbols-outlined text-title-lg shrink-0" aria-hidden="true">check_circle</span>
+          <div class="flex flex-col min-w-0">
+            <span data-design-text-token="mono-md" class="font-mono text-mono-md truncate tabular-nums">1Z999AA10123456784</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">UPS · Label saved · Bell sounded</span>
+          </div>
+        </div>
+        <span class="material-symbols-outlined text-title-md shrink-0" aria-hidden="true">photo_camera</span>
+      </div>
+
+      <!-- Camera Hardware Controls (Flashlight, Zoom, Autofocus, Flip) -->
+      <div class="flex items-center justify-center gap-gutter-md bg-dark-surface-container-low/95 border border-dark-outline-variant rounded-full px-gutter-lg py-gutter-sm">
+        <button type="button" aria-label="Toggle flashlight" class="w-10 h-10 rounded-full bg-dark-surface-container text-emerald flex items-center justify-center">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">flashlight_on</span>
+        </button>
+        <button type="button" class="px-gutter-md h-10 rounded-full bg-dark-surface-container text-dark-on-surface flex items-center justify-center">
+          <span data-design-text-token="mono-md" class="font-mono text-mono-md tabular-nums">1.0x</span>
+        </button>
+        <button type="button" aria-label="Tap to autofocus" class="w-10 h-10 rounded-full bg-dark-surface-container text-dark-on-surface flex items-center justify-center">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">center_focus_strong</span>
+        </button>
+        <button type="button" aria-label="Switch camera" class="w-10 h-10 rounded-full bg-dark-surface-container text-dark-on-surface flex items-center justify-center">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">cameraswitch</span>
+        </button>
+      </div>
+    </main>
+
+    <!-- Non-Obstructing Recent Scans Strip -->
+    <section aria-label="Recent scans" class="relative z-10 px-page-margin pb-gutter-sm">
+      <div class="bg-dark-surface-container-low/95 border border-dark-outline-variant rounded-md p-gutter-sm flex flex-col gap-gutter-xs">
+        <div class="flex items-center justify-between px-gutter-xs">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant">RECENT SCANS</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-emerald">View list</span>
+        </div>
+        <div class="flex items-center justify-between gap-gutter-sm px-gutter-xs py-gutter-xs rounded-sm bg-dark-surface-container">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <span class="w-2 h-2 rounded-full bg-emerald shrink-0" aria-hidden="true"></span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface truncate tabular-nums">1Z999AA10123456784</span>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant shrink-0 tabular-nums">UPS · 14:32:08</span>
+        </div>
+        <div class="flex items-center justify-between gap-gutter-sm px-gutter-xs py-gutter-xs rounded-sm bg-dark-surface-container">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <span class="w-2 h-2 rounded-full bg-duplicate shrink-0" aria-hidden="true"></span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-error truncate tabular-nums">794698712345</span>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-error shrink-0">DUP · 14:31:54</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5-Item Bottom Navigation (Dark Mode) -->
+    <nav aria-label="Primary" class="fixed bottom-0 left-0 right-0 max-w-md mx-auto z-30 bg-dark-surface-container-low border-t border-dark-outline-variant px-gutter-sm py-gutter-xs grid grid-cols-5 items-center">
+      <a href="#home" class="flex flex-col items-center justify-center gap-gutter-xs py-gutter-xs text-dark-on-surface-variant hover:text-dark-on-surface">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">home</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Home</span>
+      </a>
+      <a href="#scanner" aria-current="page" class="flex flex-col items-center justify-center gap-gutter-xs py-gutter-xs text-emerald">
+        <span class="material-symbols-outlined text-title-lg" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">qr_code_scanner</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Scanner</span>
+      </a>
+      <a href="#parcels" class="flex flex-col items-center justify-center gap-gutter-xs py-gutter-xs text-dark-on-surface-variant hover:text-dark-on-surface">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">inventory_2</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Parcels</span>
+      </a>
+      <a href="#images" class="flex flex-col items-center justify-center gap-gutter-xs py-gutter-xs text-dark-on-surface-variant hover:text-dark-on-surface">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">photo_library</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Images</span>
+      </a>
+      <a href="#profile" class="flex flex-col items-center justify-center gap-gutter-xs py-gutter-xs text-dark-on-surface-variant hover:text-dark-on-surface">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">person</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Profile</span>
+      </a>
+    </nav>
+  </div>
+
+
+</body></html>

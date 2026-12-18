@@ -1,0 +1,17 @@
+{
+  "name": "scantrack-monorepo",
+  "version": "2.4.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "mobile": "npm --workspace=@scantrack/mobile run start",
+    "mobile:android": "npm --workspace=@scantrack/mobile run android",
+    "mobile:ios": "npm --workspace=@scantrack/mobile run ios",
+    "web": "npm --workspace=@scantrack/web run dev",
+    "web:build": "npm --workspace=@scantrack/web run build",
+    "typecheck": "npm --workspace=@scantrack/shared run typecheck && npm --workspace=@scantrack/mobile run typecheck && npm --workspace=@scantrack/web run typecheck"
+  }
+}

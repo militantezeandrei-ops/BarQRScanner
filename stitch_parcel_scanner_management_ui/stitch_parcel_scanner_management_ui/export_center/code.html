@@ -1,0 +1,209 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Export Center — ScanTrack</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'emerald': '#10B981',
+        'on-emerald': '#002113',
+        'emerald-tint': '#ECFDF5',
+        'on-emerald-tint': '#065F46',
+        'duplicate': '#EF4444',
+        'on-duplicate': '#1C1C1C',
+        'duplicate-tint': '#FEF2F2',
+        'on-duplicate-tint': '#991B1B',
+        'warning': '#F59E0B',
+        'on-warning': '#1C1917',
+        'warning-tint': '#FFFBEB',
+        'on-warning-tint': '#92400E',
+        'light-primary': '#006C49',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#BEFFDB',
+        'light-on-primary-container': '#002113',
+        'light-secondary': '#1E293B',
+        'light-on-secondary': '#FFFFFF',
+        'light-surface': '#F8FAFC',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F1F5F9',
+        'light-surface-container': '#E2E8F0',
+        'light-surface-container-high': '#CBD5E1',
+        'light-on-surface': '#0F172A',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#94A3B8',
+        'light-outline-variant': '#E2E8F0',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'dark-primary': '#10B981',
+        'dark-on-primary': '#002113',
+        'dark-primary-container': '#005236',
+        'dark-on-primary-container': '#BEFFDB',
+        'dark-secondary': '#94A3B8',
+        'dark-on-secondary': '#0F172A',
+        'dark-surface': '#0B0F14',
+        'dark-surface-container-lowest': '#06090D',
+        'dark-surface-container-low': '#121821',
+        'dark-surface-container': '#1A222E',
+        'dark-surface-container-high': '#253041',
+        'dark-on-surface': '#F8FAFC',
+        'dark-on-surface-variant': '#94A3B8',
+        'dark-outline': '#475569',
+        'dark-outline-variant': '#1E293B',
+        'dark-error': '#F87171',
+        'dark-on-error': '#450A0A',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '48px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'headline-lg-mobile': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-lg': ['16px', { lineHeight: '22px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[884px] max-w-md mx-auto flex flex-col bg-light-surface" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Contextual Header -->
+    <header class="sticky top-0 z-20 bg-light-surface-container-lowest border-b border-light-outline-variant px-page-margin py-gutter-md flex items-center justify-between">
+      <a href="#home" class="inline-flex items-center gap-gutter-xs text-light-on-surface">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_back</span>
+        <span data-design-text-token="label-lg" class="font-label text-label-lg">Back</span>
+      </a>
+      <h1 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Export Center</h1>
+      <span class="w-10"></span>
+    </header>
+
+    <main class="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg">
+      <!-- Export Scope -->
+      <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
+        <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Export scope</h2>
+        <div class="flex flex-col gap-gutter-sm">
+          <label class="flex items-center justify-between p-gutter-md rounded-md border-2 border-emerald bg-emerald-tint/40 cursor-pointer">
+            <div class="flex flex-col">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">All daily records</span>
+              <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant tabular-nums">1,284 parcels · Dec 18, 2026</span>
+            </div>
+            <input type="radio" name="scope" checked class="text-light-primary focus:ring-emerald">
+          </label>
+
+          <label class="flex items-center justify-between p-gutter-md rounded-md border border-light-outline-variant bg-light-surface-container-lowest cursor-pointer">
+            <div class="flex flex-col">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Daily batch #B-402</span>
+              <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant tabular-nums">412 parcels · Morning Inbound</span>
+            </div>
+            <input type="radio" name="scope" class="text-light-primary focus:ring-emerald">
+          </label>
+
+          <label class="flex items-center justify-between p-gutter-md rounded-md border border-light-outline-variant bg-light-surface-container-lowest cursor-pointer">
+            <div class="flex flex-col">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Selected parcels only</span>
+              <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant tabular-nums">18 parcels marked in list</span>
+            </div>
+            <input type="radio" name="scope" class="text-light-primary focus:ring-emerald">
+          </label>
+        </div>
+      </section>
+
+      <!-- Filters: Date & Courier -->
+      <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
+        <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Filter by date &amp; courier</h2>
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <div class="bg-light-surface-container-low border border-light-outline-variant rounded-md px-gutter-md py-gutter-sm flex items-center justify-between">
+            <span data-design-text-token="body-md" class="text-body-md text-light-on-surface tabular-nums">Dec 18, 2026</span>
+            <span class="material-symbols-outlined text-title-md text-light-on-surface-variant" aria-hidden="true">calendar_today</span>
+          </div>
+          <div class="bg-light-surface-container-low border border-light-outline-variant rounded-md px-gutter-md py-gutter-sm flex items-center justify-between">
+            <span data-design-text-token="body-md" class="text-body-md text-light-on-surface">All couriers</span>
+            <span class="material-symbols-outlined text-title-md text-light-on-surface-variant" aria-hidden="true">expand_more</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- CSV Fields Included -->
+      <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-sm">
+        <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">CSV columns included</h2>
+        <p data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant bg-light-surface-container-low p-gutter-md rounded-md border border-light-outline-variant leading-relaxed">
+          tracking_number, courier, timestamp, staff, status, image_filename
+        </p>
+      </section>
+
+      <!-- Export Actions -->
+      <div class="flex flex-col gap-gutter-sm pt-gutter-xs">
+        <button type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm bg-light-primary text-light-on-primary px-gutter-lg py-gutter-md rounded-md font-label shadow-sm">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">table_view</span>
+          <span data-design-text-token="label-lg" class="text-label-lg">Export CSV (1,284 rows)</span>
+        </button>
+        <button type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant px-gutter-lg py-gutter-md rounded-md font-label shadow-sm">
+          <span class="material-symbols-outlined text-title-lg text-light-primary" aria-hidden="true">folder_zip</span>
+          <span data-design-text-token="label-lg" class="text-label-lg">Export Image ZIP (412 MB)</span>
+        </button>
+      </div>
+    </main>
+  </div>
+
+
+</body></html>

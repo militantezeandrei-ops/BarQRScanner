@@ -1,0 +1,264 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Barcode Text &amp; Image Organizer — ScanTrack</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'emerald': '#10B981',
+        'on-emerald': '#002113',
+        'emerald-tint': '#ECFDF5',
+        'on-emerald-tint': '#065F46',
+        'duplicate': '#EF4444',
+        'on-duplicate': '#1C1C1C',
+        'duplicate-tint': '#FEF2F2',
+        'on-duplicate-tint': '#991B1B',
+        'warning': '#F59E0B',
+        'on-warning': '#1C1917',
+        'warning-tint': '#FFFBEB',
+        'on-warning-tint': '#92400E',
+        'light-primary': '#006C49',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#BEFFDB',
+        'light-on-primary-container': '#002113',
+        'light-secondary': '#1E293B',
+        'light-on-secondary': '#FFFFFF',
+        'light-surface': '#F8FAFC',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F1F5F9',
+        'light-surface-container': '#E2E8F0',
+        'light-surface-container-high': '#CBD5E1',
+        'light-on-surface': '#0F172A',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#94A3B8',
+        'light-outline-variant': '#E2E8F0',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'dark-primary': '#10B981',
+        'dark-on-primary': '#002113',
+        'dark-primary-container': '#005236',
+        'dark-on-primary-container': '#BEFFDB',
+        'dark-secondary': '#94A3B8',
+        'dark-on-secondary': '#0F172A',
+        'dark-surface': '#0B0F14',
+        'dark-surface-container-lowest': '#06090D',
+        'dark-surface-container-low': '#121821',
+        'dark-surface-container': '#1A222E',
+        'dark-surface-container-high': '#253041',
+        'dark-on-surface': '#F8FAFC',
+        'dark-on-surface-variant': '#94A3B8',
+        'dark-outline': '#475569',
+        'dark-outline-variant': '#1E293B',
+        'dark-error': '#F87171',
+        'dark-on-error': '#450A0A',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '48px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'headline-lg-mobile': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-lg': ['16px', { lineHeight: '22px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[884px] max-w-md mx-auto flex flex-col bg-light-surface" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Contextual Header -->
+    <header class="sticky top-0 z-20 bg-light-surface-container-lowest border-b border-light-outline-variant px-page-margin py-gutter-md flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between gap-gutter-sm">
+        <a href="#parcels" class="inline-flex items-center gap-gutter-xs text-light-on-surface">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_back</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Back</span>
+        </a>
+        <h1 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Code &amp; Image</h1>
+        <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-primary text-light-on-primary">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Save ID</span>
+        </button>
+      </div>
+
+      <!-- Segmented View Switcher -->
+      <div role="tablist" aria-label="Display mode" class="grid grid-cols-3 gap-gutter-xs bg-light-surface-container-low p-gutter-xs rounded-md border border-light-outline-variant">
+        <button id="tab-split" type="button" role="tab" aria-selected="true" onclick="setView(&#39;split&#39;)" class="py-gutter-xs rounded-sm bg-light-surface-container-lowest text-light-on-surface shadow-sm">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Split View</span>
+        </button>
+        <button id="tab-text" type="button" role="tab" aria-selected="false" onclick="setView(&#39;text&#39;)" class="py-gutter-xs rounded-sm text-light-on-surface-variant hover:text-light-on-surface">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Text Code</span>
+        </button>
+        <button id="tab-image" type="button" role="tab" aria-selected="false" onclick="setView(&#39;image&#39;)" class="py-gutter-xs rounded-sm text-light-on-surface-variant hover:text-light-on-surface">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Label Image</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg">
+      <!-- SECTION 1: Separate Barcode / QR Text Code & ID Organizer -->
+      <section id="section-text" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-xs">
+            <span class="material-symbols-outlined text-title-md text-light-primary" aria-hidden="true">qr_code_2</span>
+            <h2 data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">DECODED TEXT CODE</h2>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-gutter-xs rounded-full bg-emerald-tint text-on-emerald-tint">CODE-128</span>
+        </div>
+
+        <!-- High-Contrast Monospace Code Box -->
+        <div class="bg-light-surface-container-low border border-light-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-sm">
+          <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-light-on-surface break-all tabular-nums">1Z999AA10123456784</span>
+          <button type="button" aria-label="Copy text code" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-lowest border border-light-outline-variant text-light-primary shrink-0">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">content_copy</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Copy</span>
+          </button>
+        </div>
+
+        <!-- Organize ID Controls -->
+        <div class="flex flex-col gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">ORGANIZE ID &amp; FOLDER</span>
+
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <label class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Courier folder</span>
+              <select class="w-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-gutter-sm py-gutter-sm text-body-md text-light-on-surface focus:border-emerald focus:ring-1 focus:ring-emerald">
+                <option selected>UPS</option>
+                <option>FedEx</option>
+                <option>DHL</option>
+                <option>USPS</option>
+              </select>
+            </label>
+
+            <label class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Batch ID</span>
+              <input type="text" value="#B-402" class="w-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-gutter-sm py-gutter-sm font-mono text-mono-md text-light-on-surface focus:border-emerald focus:ring-1 focus:ring-emerald">
+            </label>
+          </div>
+
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Organized ID / Filename</span>
+            <input type="text" value="1Z999AA10123456784" class="w-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-gutter-md py-gutter-sm font-mono text-mono-md text-light-on-surface focus:border-emerald focus:ring-1 focus:ring-emerald">
+          </label>
+
+          <div class="bg-emerald-tint/60 rounded-md px-gutter-md py-gutter-sm flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-title-md text-on-emerald-tint shrink-0" aria-hidden="true">folder</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-emerald-tint truncate">2026-12-18/UPS/1Z999AA10123456784.jpg</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 2: Separate Captured Parcel Label Image -->
+      <section id="section-image" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-xs">
+            <span class="material-symbols-outlined text-title-md text-light-primary" aria-hidden="true">image</span>
+            <h2 data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">PARCEL LABEL IMAGE</h2>
+          </div>
+          <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant tabular-nums">1600×1200 · 328 KB</span>
+        </div>
+
+        <div class="relative rounded-md overflow-hidden border border-light-outline-variant bg-dark-surface">
+          <img src="images/image_1.png" alt="Captured parcel label 1Z999AA10123456784" class="w-full h-52 object-cover">
+          <a href="#full-viewer" class="absolute bottom-gutter-sm right-gutter-sm inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-dark-surface/90 text-dark-on-surface border border-dark-outline">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">fullscreen</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Zoom</span>
+          </a>
+        </div>
+
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <button type="button" class="inline-flex items-center justify-center gap-gutter-xs bg-light-surface-container-low text-light-on-surface border border-light-outline-variant px-gutter-md py-gutter-sm rounded-md font-label">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">drive_file_move</span>
+            <span data-design-text-token="label-md" class="text-label-md">Move folder</span>
+          </button>
+          <button type="button" class="inline-flex items-center justify-center gap-gutter-xs bg-light-primary text-light-on-primary px-gutter-md py-gutter-sm rounded-md font-label">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">download</span>
+            <span data-design-text-token="label-md" class="text-label-md">Export JPG</span>
+          </button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    function setView(mode) {
+      const textSec = document.getElementById('section-text');
+      const imgSec = document.getElementById('section-image');
+      const tabs = {
+        split: document.getElementById('tab-split'),
+        text: document.getElementById('tab-text'),
+        image: document.getElementById('tab-image')
+      };
+      textSec.hidden = mode === 'image';
+      imgSec.hidden = mode === 'text';
+      Object.entries(tabs).forEach(([k, el]) => {
+        const active = k === mode;
+        el.setAttribute('aria-selected', active ? 'true' : 'false');
+        el.className = active
+          ? 'py-gutter-xs rounded-sm bg-light-surface-container-lowest text-light-on-surface shadow-sm'
+          : 'py-gutter-xs rounded-sm text-light-on-surface-variant hover:text-light-on-surface';
+      });
+    }
+  </script>
+
+
+</body></html>
