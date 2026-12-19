@@ -5,7 +5,6 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { formatBytes, formatTimeHms } from '@scantrack/shared';
-import { useAuthStore } from '../../src/store/useAuthStore';
 import { useScannerStore } from '../../src/store/useScannerStore';
 import { useSyncStore } from '../../src/store/useSyncStore';
 import { ImageActionIcon } from '../../src/components/ImageActionIcon';
@@ -13,7 +12,6 @@ import { StatusBadge } from '../../src/components/StatusBadge';
 
 export default function HomeDashboardScreen() {
   const router = useRouter();
-  const profile = useAuthStore((s) => s.profile);
   const parcels = useScannerStore((s) => s.parcels);
   const batches = useScannerStore((s) => s.batches);
   const activeBatch = useScannerStore((s) => s.activeBatch);
@@ -42,7 +40,7 @@ export default function HomeDashboardScreen() {
           <View>
             <Text className="font-medium text-base text-light-on-surface">ScanTrack</Text>
             <Text className="font-sans text-xs text-light-on-surface-variant">
-              {profile?.bayName ?? 'Bay 4'} · {profile?.fullName ?? 'M. Vance'}
+              Personal Mode · Local Images
             </Text>
           </View>
         </View>
@@ -68,7 +66,7 @@ export default function HomeDashboardScreen() {
 
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 32 }}
+        contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 110 }}
       >
         {/* Active Batch & Scanner Launch Card */}
         <View className="bg-dark-surface rounded-lg p-4 gap-3">

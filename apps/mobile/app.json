@@ -1,13 +1,17 @@
 {
   "expo": {
     "name": "ScanTrack",
-    "slug": "scantrack-parcel-scanner",
+    "slug": "barqrscanner",
+    "owner": "zeandreis-team",
     "version": "2.4.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "scheme": "scantrack",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
       "backgroundColor": "#0B0F14"
     },
     "ios": {
@@ -21,6 +25,7 @@
     "android": {
       "package": "com.scantrack.parcelscanner",
       "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#10B981"
       },
       "permissions": [
@@ -57,7 +62,7 @@
         "origin": false
       },
       "eas": {
-        "projectId": "00000000-0000-0000-0000-000000000000"
+        "projectId": "888e9607-bf80-475f-8c5f-c92c88e2944d"
       }
     }
   }

@@ -1,6 +1,5 @@
 const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
-const { withNativeWind } = require('nativewind/metro');
 
 const projectRoot = __dirname;
 const workspaceRoot = path.resolve(projectRoot, '../..');
@@ -12,4 +11,17 @@ config.resolver.nodeModulesPaths = [
   path.resolve(workspaceRoot, 'node_modules'),
 ];
 
-module.exports = withNativeWind(config, { input: './global.css' });
+try {
+  const { withNativeWind } = require('nativewind/metro');
+  module.exports = withNativeWind(config, { input: './global.css' });
+} catch (err) {
+  const message = err && err.message ? err.message : String(err);
+  if (process.platform === 'win32' && /lightningcss/i.test(message)) {
+    console.warn(
+      '[metro.config.js] Skipping NativeWind locally on Windows because lightningcss could not load (missing VC++ Redistributable). EAS Linux cloud builds will still apply NativeWind normally.'
+    );
+    module.exports = config;
+  } else {
+    throw err;
+  }
+}

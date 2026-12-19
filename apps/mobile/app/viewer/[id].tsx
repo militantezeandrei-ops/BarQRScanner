@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Alert, Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -6,7 +6,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { formatBytes, formatDateFolder, formatShortDateTime } from '@scantrack/shared';
 import { useScannerStore } from '../../src/store/useScannerStore';
-import { getSignedParcelImageUrl } from '../../src/lib/supabase';
 import { saveImageToDeviceGallery, shareParcelImage } from '../../src/lib/imageStorage';
 
 type ZoomMode = 1 | 1.5 | 2.5;
@@ -24,32 +23,7 @@ export default function FullScreenParcelImageViewerScreen() {
   const parcel = parcels.find((p) => p.id === id);
 
   const [zoom, setZoom] = useState<ZoomMode>(1);
-  const [resolvedUrl, setResolvedUrl] = useState<string | null>(
-    parcel?.localImageUri ?? parcel?.remoteImageUrl ?? null
-  );
-
-  useEffect(() => {
-    let active = true;
-    async function resolveRemote() {
-      if (!parcel) return;
-      if (parcel.localImageUri) {
-        setResolvedUrl(parcel.localImageUri);
-        return;
-      }
-      if (parcel.remoteImageUrl) {
-        setResolvedUrl(parcel.remoteImageUrl);
-        return;
-      }
-      if (parcel.remoteImagePath) {
-        const signed = await getSignedParcelImageUrl(parcel.remoteImagePath);
-        if (active && signed) setResolvedUrl(signed);
-      }
-    }
-    resolveRemote();
-    return () => {
-      active = false;
-    };
-  }, [parcel]);
+  const localImageUri = parcel?.localImageUri ?? null;
 
   if (!parcel) {
     return (
@@ -134,7 +108,7 @@ export default function FullScreenParcelImageViewerScreen() {
 
       {/* Full-Screen Label Image Canvas */}
       <View className="flex-1 items-center justify-center px-3 py-4">
-        {resolvedUrl ? (
+        {localImageUri ? (
           <ScrollView
             horizontal
             maximumZoomScale={3}
@@ -142,7 +116,7 @@ export default function FullScreenParcelImageViewerScreen() {
             contentContainerStyle={{ alignItems: 'center', justifyContent: 'center', flexGrow: 1 }}
           >
             <Image
-              source={{ uri: resolvedUrl }}
+              source={{ uri: localImageUri }}
               resizeMode="contain"
               style={{
                 width: 340 * zoom,
@@ -154,7 +128,7 @@ export default function FullScreenParcelImageViewerScreen() {
             />
           </ScrollView>
         ) : (
-          /* Clean visual label preview card for seeded records without a physical photo file yet */
+          /* Clean shipping label card for records without a local photo file */
           <View
             style={{ transform: [{ scale: zoom === 1 ? 1 : 1.08 }] }}
             className="w-full max-w-[330px] bg-white rounded-md p-5 border-2 border-dark-outline gap-3"
@@ -174,7 +148,7 @@ export default function FullScreenParcelImageViewerScreen() {
               <MaterialIcons name="qr-code-2" size={44} color="#0F172A" />
             </View>
             <Text className="font-mono text-[11px] text-slate-500 text-center">
-              Live camera photos captured in Scanner will render here at full resolution.
+              Saved locally on this device only — photos are never uploaded to cloud.
             </Text>
           </View>
         )}

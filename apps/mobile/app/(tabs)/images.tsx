@@ -125,7 +125,7 @@ export default function ParcelImagesArchiveScreen() {
       {/* Organized Folders — NO inline image previews; clickable ImageActionIcon per file */}
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ padding: 16, gap: 18, paddingBottom: 32 }}
+        contentContainerStyle={{ padding: 16, gap: 18, paddingBottom: 110 }}
       >
         {groupedFolders.map(([folderLabel, items]) => (
           <View key={folderLabel} className="gap-2.5">

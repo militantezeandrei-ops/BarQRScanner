@@ -72,7 +72,7 @@ export interface SyncQueueItem {
   id: string;
   parcelId: string;
   trackingNumber: string;
-  operation: 'upsert_parcel' | 'upload_image' | 'delete_parcel';
+  operation: 'upsert_parcel' | 'upload_image' | 'delete_parcel' | 'upsert_batch';
   payloadJson: string;
   status: 'queued' | 'uploading' | 'failed';
   retryCount: number;

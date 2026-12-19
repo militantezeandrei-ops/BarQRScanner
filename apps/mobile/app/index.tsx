@@ -4,26 +4,19 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useAuthStore } from '../src/store/useAuthStore';
 import { useScannerStore } from '../src/store/useScannerStore';
 
 export default function SplashScreen() {
   const router = useRouter();
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  const isAuthLoading = useAuthStore((s) => s.isLoading);
   const isHydrated = useScannerStore((s) => s.isHydrated);
 
   useEffect(() => {
-    if (isAuthLoading || !isHydrated) return;
+    if (!isHydrated) return;
     const timer = setTimeout(() => {
-      if (isAuthenticated) {
-        router.replace('/(tabs)');
-      } else {
-        router.replace('/login');
-      }
-    }, 900);
+      router.replace('/(tabs)');
+    }, 500);
     return () => clearTimeout(timer);
-  }, [isAuthenticated, isAuthLoading, isHydrated, router]);
+  }, [isHydrated, router]);
 
   return (
     <SafeAreaView className="flex-1 bg-dark-surface justify-between px-6 py-6">

@@ -1,11 +1,12 @@
 import React from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
-import { formatBytes, formatTimeHms } from '@scantrack/shared';
+import { formatTimeHms } from '@scantrack/shared';
 import { useSyncStore } from '../src/store/useSyncStore';
 import { useScannerStore } from '../src/store/useScannerStore';
+import { useNotificationStore } from '../src/store/useNotificationStore';
 import { ScreenHeader } from '../src/components/ScreenHeader';
 import { ImageActionIcon } from '../src/components/ImageActionIcon';
 
@@ -14,7 +15,6 @@ export default function OfflineSyncStatusScreen() {
   const connectionType = useSyncStore((s) => s.connectionType);
   const queueItems = useSyncStore((s) => s.queueItems);
   const pendingCount = useSyncStore((s) => s.pendingCount);
-  const pendingBytes = useSyncStore((s) => s.pendingBytes);
   const isSyncing = useSyncStore((s) => s.isSyncing);
   const lastSyncedAt = useSyncStore((s) => s.lastSyncedAt);
   const triggerSyncNow = useSyncStore((s) => s.triggerSyncNow);
@@ -23,10 +23,14 @@ export default function OfflineSyncStatusScreen() {
   const handleSyncNow = async () => {
     const result = await triggerSyncNow();
     await refreshData();
-    Alert.alert(
-      'Sync complete',
-      `Uploaded ${result.syncedCount} record(s). ${result.remainingCount} remaining in SQLite queue.`
-    );
+    if (result.syncedCount === 0 && result.failedCount === 0) {
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: isOnline ? 'Up to Date' : 'Offline Mode',
+        subtitle: `${result.remainingCount} text record${result.remainingCount === 1 ? '' : 's'} in SQLite queue`,
+        badge: 'SYNC',
+      });
+    }
   };
 
   return (
@@ -60,7 +64,7 @@ export default function OfflineSyncStatusScreen() {
                 {pendingCount} parcel {pendingCount === 1 ? 'record' : 'records'} pending
               </Text>
               <Text className="font-sans text-xs text-light-on-surface-variant">
-                {pendingCount} label images · {formatBytes(pendingBytes)} queued in SQLite
+                Barcode/QR text records queued in SQLite · Photos stay local on device
               </Text>
             </View>
             <MaterialIcons
@@ -126,7 +130,7 @@ export default function OfflineSyncStatusScreen() {
                         {item.trackingNumber}
                       </Text>
                       <Text className="font-sans text-xs text-light-on-surface-variant">
-                        Record + {formatBytes(item.sizeBytes)} image
+                        Barcode/QR text record (local photo only)
                       </Text>
                     </View>
                   </View>

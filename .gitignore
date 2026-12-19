@@ -1,6 +1,7 @@
 # Dependencies
 node_modules/
 .pnpm-store/
+.test-dist/
 
 # Expo & React Native
 .expo/

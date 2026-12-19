@@ -107,7 +107,7 @@ export default function ScannedParcelListScreen() {
       <FlatList
         data={filteredParcels}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 32 }}
+        contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 110 }}
         ListEmptyComponent={
           <View className="items-center justify-center py-12 gap-2">
             <MaterialIcons name="inventory-2" size={36} color="#94A3B8" />

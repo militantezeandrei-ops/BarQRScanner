@@ -1,42 +1,89 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
-import {
-  Cloud,
-  Download,
-  Layers,
-  LogOut,
-  Package,
-  QrCode,
-  RefreshCw,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, Cloud, Download, X } from 'lucide-react';
 import type { BatchRecord, ParcelRecord } from '@scantrack/shared';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { DEMO_BATCHES, DEMO_PARCELS } from '@/lib/mockData';
 import { downloadParcelsCsv } from '@/lib/csvExport';
+import {
+  DynamicIslandBar,
+  WebIslandNotification,
+  WebIslandNotificationType,
+} from '@/components/DynamicIslandBar';
 import { KpiCards } from '@/components/KpiCards';
 import { ParcelTable } from '@/components/ParcelTable';
 import { BatchPanel } from '@/components/BatchPanel';
 import { ImageViewerModal } from '@/components/ImageViewerModal';
 
-type AdminTab = 'parcels' | 'batches';
+type DashboardTab = 'parcels' | 'batches';
 
-export default function AdminDashboardPage() {
-  const [activeTab, setActiveTab] = useState<AdminTab>('parcels');
-  const [parcels, setParcels] = useState<ParcelRecord[]>(DEMO_PARCELS);
-  const [batches, setBatches] = useState<BatchRecord[]>(DEMO_BATCHES);
+export default function PersonalDashboardPage() {
+  const [activeTab, setActiveTab] = useState<DashboardTab>('parcels');
+  const [parcels, setParcels] = useState<ParcelRecord[]>(
+    isSupabaseConfigured ? [] : DEMO_PARCELS
+  );
+  const [batches, setBatches] = useState<BatchRecord[]>(
+    isSupabaseConfigured ? [] : DEMO_BATCHES
+  );
   const [loading, setLoading] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [viewerParcel, setViewerParcel] = useState<ParcelRecord | null>(null);
-  const [userEmail, setUserEmail] = useState<string>('M. Vance (Admin)');
+  const [notification, setNotification] = useState<WebIslandNotification | null>(null);
+  const notifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const fetchDashboardData = useCallback(async () => {
-    if (!isSupabaseConfigured || !supabase) return;
-    setLoading(true);
-    try {
-      const [{ data: sessionData }, { data: parcelRows }, { data: batchRows }] =
-        await Promise.all([
-          supabase.auth.getSession(),
+  const dismissNotification = useCallback(() => {
+    if (notifTimerRef.current) {
+      clearTimeout(notifTimerRef.current);
+      notifTimerRef.current = null;
+    }
+    setNotification(null);
+  }, []);
+
+  const pushNotification = useCallback(
+    (type: WebIslandNotificationType, title: string, subtitle?: string) => {
+      if (notifTimerRef.current) {
+        clearTimeout(notifTimerRef.current);
+      }
+      setNotification({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        type,
+        title,
+        subtitle,
+      });
+      notifTimerRef.current = setTimeout(() => {
+        setNotification(null);
+        notifTimerRef.current = null;
+      }, 3200);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (notifTimerRef.current) {
+        clearTimeout(notifTimerRef.current);
+      }
+    };
+  }, []);
+
+  const fetchDashboardData = useCallback(
+    async (isManual = false) => {
+      if (!isSupabaseConfigured || !supabase) {
+        if (isManual) {
+          pushNotification('sync', 'Database Refreshed', `${DEMO_PARCELS.length} barcode text records`);
+        }
+        return;
+      }
+
+      setLoading(true);
+      try {
+        setFetchError(null);
+
+        const [
+          { data: parcelRows, error: parcelError },
+          { data: batchRows, error: batchError },
+        ] = await Promise.all([
           supabase
             .from('parcels')
             .select('*')
@@ -49,13 +96,18 @@ export default function AdminDashboardPage() {
             .limit(50),
         ]);
 
-      if (sessionData?.session?.user?.email) {
-        setUserEmail(sessionData.session.user.email);
-      }
+        const errors: string[] = [];
+        if (parcelError) errors.push(`Parcels: ${parcelError.message}`);
+        if (batchError) errors.push(`Batches: ${batchError.message}`);
+        if (errors.length > 0) {
+          const message = errors.join(' · ');
+          setFetchError(`Failed to load dashboard data (${message})`);
+          pushNotification('error', 'Database Error', message);
+        }
 
-      if (parcelRows && parcelRows.length > 0) {
-        setParcels(
-          parcelRows.map((r) => ({
+        let parcelCount = 0;
+        if (!parcelError) {
+          const mappedParcels: ParcelRecord[] = (parcelRows ?? []).map((r) => ({
             id: String(r.id),
             trackingNumber: String(r.tracking_number),
             courier: r.courier,
@@ -65,7 +117,7 @@ export default function AdminDashboardPage() {
             batchId: String(r.batch_id ?? ''),
             batchCode: String(r.batch_code ?? '#B-402'),
             staffId: String(r.staff_id ?? ''),
-            staffName: String(r.staff_name ?? 'Staff'),
+            staffName: String(r.staff_name ?? 'Personal'),
             staffCode: String(r.staff_code ?? 'WH-0000'),
             scannedAt: String(r.scanned_at),
             localImageUri: null,
@@ -76,108 +128,178 @@ export default function AdminDashboardPage() {
             imageWidth: Number(r.image_width ?? 1600),
             imageHeight: Number(r.image_height ?? 1200),
             syncStatus: 'synced',
-          }))
-        );
-      }
+          }));
+          parcelCount = mappedParcels.length;
+          setParcels(mappedParcels);
+        }
 
-      if (batchRows && batchRows.length > 0) {
-        setBatches(
-          batchRows.map((b) => ({
-            id: String(b.id),
-            code: String(b.code),
-            name: String(b.name),
-            status: b.status,
-            startedAt: String(b.started_at),
-            closedAt: b.closed_at ? String(b.closed_at) : null,
-            staffId: String(b.staff_id ?? ''),
-            staffName: String(b.staff_name ?? 'Staff'),
-            hubName: String(b.hub_name ?? 'ORD-North Distribution Hub'),
-            parcelCount: Number(b.parcel_count ?? 0),
-            duplicateCount: Number(b.duplicate_count ?? 0),
-            imageCount: Number(b.image_count ?? 0),
-            synced: true,
-          }))
-        );
+        if (!batchError) {
+          setBatches(
+            (batchRows ?? []).map((b) => ({
+              id: String(b.id),
+              code: String(b.code),
+              name: String(b.name),
+              status: b.status,
+              startedAt: String(b.started_at),
+              closedAt: b.closed_at ? String(b.closed_at) : null,
+              staffId: String(b.staff_id ?? ''),
+              staffName: String(b.staff_name ?? 'Personal'),
+              hubName: String(b.hub_name ?? 'Personal Device'),
+              parcelCount: Number(b.parcel_count ?? 0),
+              duplicateCount: Number(b.duplicate_count ?? 0),
+              imageCount: Number(b.image_count ?? 0),
+              synced: true,
+            }))
+          );
+        }
+
+        if (isManual && errors.length === 0) {
+          pushNotification('sync', 'Database Refreshed', `${parcelCount} barcode text records`);
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unexpected error while loading data';
+        setFetchError(`Failed to load dashboard data (${message})`);
+        pushNotification('error', 'Database Error', message);
+      } finally {
+        setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [pushNotification]
+  );
 
   useEffect(() => {
-    fetchDashboardData();
+    fetchDashboardData(false);
   }, [fetchDashboardData]);
 
-  const handleSignOut = async () => {
-    if (supabase) {
-      await supabase.auth.signOut();
-    }
-  };
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    const client = supabase;
+    const channel = client
+      .channel('scantrack-live-sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'parcels' },
+        () => {
+          pushNotification('sync', 'Live Scan Synced', 'New barcode/QR text received');
+          fetchDashboardData(false);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'batches' },
+        () => {
+          pushNotification('sync', 'Live Scan Synced', 'New barcode/QR text received');
+          fetchDashboardData(false);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      client.removeChannel(channel);
+    };
+  }, [fetchDashboardData, pushNotification]);
+
+  const handleUpdateBatchStatus = useCallback(
+    async (batchId: string, status: 'closed' | 'exported') => {
+      const closedAt = status === 'closed' ? new Date().toISOString() : undefined;
+      const payload: { status: 'closed' | 'exported'; closed_at?: string } = closedAt
+        ? { status, closed_at: closedAt }
+        : { status };
+
+      if (isSupabaseConfigured && supabase) {
+        const { error } = await supabase
+          .from('batches')
+          .update(payload)
+          .eq('id', batchId);
+        if (error) {
+          setFetchError(`Failed to update batch status: ${error.message}`);
+          pushNotification('error', 'Database Error', error.message);
+          return;
+        }
+      }
+
+      setBatches((prev) =>
+        prev.map((b) =>
+          b.id === batchId
+            ? {
+                ...b,
+                status,
+                closedAt: closedAt ?? b.closedAt,
+              }
+            : b
+        )
+      );
+      pushNotification('info', 'Batch Updated', `Status changed to ${status}`);
+    },
+    [pushNotification]
+  );
+
+  const handleExportAll = useCallback(() => {
+    downloadParcelsCsv(parcels, 'scantrack_all_records');
+    pushNotification('success', 'CSV Exported', `${parcels.length} barcode records`);
+  }, [parcels, pushNotification]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-light-surface">
-      {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 bg-light-surface-container-lowest border-b border-light-outline-variant px-6 py-3.5 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-md bg-emerald flex items-center justify-center">
-            <QrCode className="w-5 h-5 text-on-emerald" />
-          </div>
-          <div>
-            <h1 className="text-base font-semibold text-light-on-surface">
-              ScanTrack Admin Dashboard
-            </h1>
-            <p className="text-xs text-light-on-surface-variant">
-              ORD-North Distribution Hub · {userEmail}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-tint text-on-emerald-tint text-xs font-semibold">
-            <Cloud className="w-3.5 h-3.5" />
-            {isSupabaseConfigured ? 'Supabase PostgreSQL Connected' : 'Demo Mode (Configure .env)'}
-          </span>
-
-          <button
-            type="button"
-            onClick={fetchDashboardData}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-light-surface-container-low border border-light-outline-variant text-xs font-semibold text-light-on-surface hover:bg-light-surface-container"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-
-          <Link
-            href="/login"
-            onClick={handleSignOut}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-light-outline-variant text-xs font-semibold text-light-error hover:bg-duplicate-tint"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Sign out
-          </Link>
-        </div>
-      </header>
+    <div className="min-h-screen flex flex-col bg-light-surface pt-3">
+      {/* Floating Dynamic Island Navigation + Live Notification Center */}
+      <DynamicIslandBar
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        parcelCount={parcels.length}
+        batchCount={batches.length}
+        isSupabaseConfigured={isSupabaseConfigured}
+        loading={loading}
+        onRefresh={() => fetchDashboardData(true)}
+        onExportAll={handleExportAll}
+        notification={notification}
+        onDismissNotification={dismissNotification}
+      />
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-6 flex flex-col gap-6">
+        {fetchError ? (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-3 rounded-md border border-light-error/30 bg-duplicate-tint px-4 py-3 text-sm text-light-error"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+              <span>{fetchError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFetchError(null)}
+              aria-label="Dismiss error"
+              className="p-0.5 rounded hover:bg-light-error/10 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        ) : null}
+
         {/* Hero Operational Banner */}
         <section className="bg-dark-surface text-dark-on-surface rounded-lg p-6 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-dark-surface-container text-emerald text-xs font-semibold">
-                LIVE OPERATIONS
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-dark-surface-container text-emerald text-xs font-semibold">
+                <Cloud className="w-3.5 h-3.5" />
+                {isSupabaseConfigured
+                  ? 'Supabase PostgreSQL Connected'
+                  : 'Demo Mode (Configure .env)'}
               </span>
               <span className="font-mono text-xs text-dark-on-surface-variant">
-                Click any row&apos;s photo icon to open the full-screen label viewer
+                Click any row&apos;s photo icon to view the barcode/QR text label
               </span>
             </div>
-            <h2 className="text-xl font-semibold">Central Parcel &amp; Batch Registry</h2>
+            <h1 className="text-xl font-semibold">ScanTrack Personal Parcel Registry</h1>
+            <p className="text-xs text-dark-on-surface-variant">
+              Personal Mode · Barcode/QR Text Database (Images Stored Locally on Mobile Device)
+            </p>
           </div>
 
           <button
             type="button"
-            onClick={() => downloadParcelsCsv(parcels, 'scantrack_all_records')}
+            onClick={handleExportAll}
             className="inline-flex items-center justify-center gap-2 bg-emerald text-on-emerald px-4 py-2.5 rounded-md text-sm font-semibold hover:opacity-95 shrink-0"
           >
             <Download className="w-4 h-4" />
@@ -188,44 +310,19 @@ export default function AdminDashboardPage() {
         {/* KPI Cards */}
         <KpiCards parcels={parcels} />
 
-        {/* View Tabs */}
-        <div className="flex items-center gap-2 border-b border-light-outline-variant pb-3">
-          <button
-            type="button"
-            onClick={() => setActiveTab('parcels')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-sm font-semibold transition-colors ${
-              activeTab === 'parcels'
-                ? 'bg-light-primary text-light-on-primary'
-                : 'text-light-on-surface-variant hover:bg-light-surface-container-low'
-            }`}
-          >
-            <Package className="w-4 h-4" />
-            Parcels ({parcels.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('batches')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-sm font-semibold transition-colors ${
-              activeTab === 'batches'
-                ? 'bg-light-primary text-light-on-primary'
-                : 'text-light-on-surface-variant hover:bg-light-surface-container-low'
-            }`}
-          >
-            <Layers className="w-4 h-4" />
-            Batches ({batches.length})
-          </button>
-        </div>
-
         {/* Active View */}
         {activeTab === 'parcels' ? (
           <ParcelTable parcels={parcels} onViewImage={(p) => setViewerParcel(p)} />
         ) : (
-          <BatchPanel batches={batches} parcels={parcels} />
+          <BatchPanel
+            batches={batches}
+            parcels={parcels}
+            onUpdateBatchStatus={handleUpdateBatchStatus}
+          />
         )}
       </main>
 
-      {/* Dedicated Image Viewer Modal — opened ONLY when clicking a parcel's photo icon */}
+      {/* Dedicated Label Viewer Modal — opened ONLY when clicking a parcel's photo icon */}
       <ImageViewerModal parcel={viewerParcel} onClose={() => setViewerParcel(null)} />
     </div>
   );

@@ -1,14 +1,16 @@
-import * as FileSystem from 'expo-file-system';
+import { Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import type { ParcelRecord } from '@scantrack/shared';
+import type { BatchRecord, ParcelRecord } from '@scantrack/shared';
 import {
+  getBatchById,
   getParcelById,
   listSyncQueue,
+  markBatchSynced,
   removeSyncQueueItem,
   updateParcelSyncState,
   updateSyncQueueItemStatus,
 } from './sqlite';
-import { isSupabaseConfigured, PARCEL_IMAGES_BUCKET, supabase } from './supabase';
+import { isSupabaseConfigured, supabase } from './supabase';
 
 export interface SyncRunResult {
   syncedCount: number;
@@ -16,46 +18,41 @@ export interface SyncRunResult {
   remainingCount: number;
 }
 
-function base64ToUint8Array(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
+async function upsertBatchToSupabase(batch: BatchRecord): Promise<void> {
+  if (!supabase) return;
 
-async function uploadParcelPhotoToSupabase(parcel: ParcelRecord): Promise<string | null> {
-  if (!supabase || !parcel.localImageUri || !parcel.remoteImagePath) return null;
-
-  const info = await FileSystem.getInfoAsync(parcel.localImageUri);
-  if (!info.exists) return null;
-
-  const base64 = await FileSystem.readAsStringAsync(parcel.localImageUri, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
-  const bytes = base64ToUint8Array(base64);
-
-  const { error } = await supabase.storage
-    .from(PARCEL_IMAGES_BUCKET)
-    .upload(parcel.remoteImagePath, bytes, {
-      contentType: 'image/jpeg',
-      upsert: true,
-    });
+  const { error } = await supabase.from('batches').upsert(
+    {
+      id: batch.id,
+      code: batch.code,
+      name: batch.name,
+      status: batch.status,
+      started_at: batch.startedAt,
+      closed_at: batch.closedAt,
+      staff_id: null,
+      staff_name: batch.staffName,
+      hub_name: batch.hubName,
+      parcel_count: batch.parcelCount,
+      duplicate_count: batch.duplicateCount,
+      image_count: batch.imageCount,
+    },
+    { onConflict: 'id' }
+  );
 
   if (error) {
-    throw new Error(`Storage upload failed: ${error.message}`);
+    throw new Error(`Batch upsert failed: ${error.message}`);
   }
 
-  const { data } = supabase.storage
-    .from(PARCEL_IMAGES_BUCKET)
-    .getPublicUrl(parcel.remoteImagePath);
-
-  return data?.publicUrl ?? null;
+  await markBatchSynced(batch.id, true);
 }
 
-async function upsertParcelToSupabase(parcel: ParcelRecord, remoteUrl: string | null): Promise<void> {
+async function upsertParcelToSupabase(parcel: ParcelRecord): Promise<void> {
   if (!supabase) return;
+
+  const batch = await getBatchById(parcel.batchId);
+  if (batch) {
+    await upsertBatchToSupabase(batch);
+  }
 
   const { error } = await supabase.from('parcels').upsert(
     {
@@ -67,15 +64,16 @@ async function upsertParcelToSupabase(parcel: ParcelRecord, remoteUrl: string | 
       status: parcel.status,
       batch_id: parcel.batchId,
       batch_code: parcel.batchCode,
+      staff_id: null,
       staff_name: parcel.staffName,
       staff_code: parcel.staffCode,
       scanned_at: parcel.scannedAt,
-      image_path: parcel.remoteImagePath,
-      image_url: remoteUrl ?? parcel.remoteImageUrl,
+      image_path: null,
+      image_url: null,
       image_filename: parcel.imageFilename,
-      image_size_bytes: parcel.imageSizeBytes,
-      image_width: parcel.imageWidth,
-      image_height: parcel.imageHeight,
+      image_size_bytes: 0,
+      image_width: 0,
+      image_height: 0,
       duplicate_of_id: parcel.duplicateOfId ?? null,
     },
     { onConflict: 'id' }
@@ -99,26 +97,48 @@ export async function processSyncQueue(): Promise<SyncRunResult> {
   let failedCount = 0;
 
   for (const item of queue) {
+    const isParcelMutation = item.operation === 'upsert_parcel' || item.operation === 'upload_image';
     try {
       await updateSyncQueueItemStatus(item.id, 'uploading');
-      await updateParcelSyncState(item.parcelId, 'uploading');
 
-      const parcel = await getParcelById(item.parcelId);
-      if (!parcel) {
-        await removeSyncQueueItem(item.id);
-        continue;
-      }
-
-      if (isSupabaseConfigured && supabase) {
-        let remoteUrl = parcel.remoteImageUrl;
-        if (parcel.localImageUri && parcel.remoteImagePath) {
-          remoteUrl = await uploadParcelPhotoToSupabase(parcel);
+      if (item.operation === 'upsert_batch') {
+        const batch = await getBatchById(item.parcelId);
+        if (!batch) {
+          await removeSyncQueueItem(item.id);
+          continue;
         }
-        await upsertParcelToSupabase(parcel, remoteUrl);
-        await updateParcelSyncState(parcel.id, 'synced', remoteUrl);
+
+        if (isSupabaseConfigured && supabase) {
+          await upsertBatchToSupabase(batch);
+        } else {
+          await markBatchSynced(batch.id, true);
+        }
+      } else if (item.operation === 'delete_parcel') {
+        if (isSupabaseConfigured && supabase) {
+          const { error: deleteError } = await supabase
+            .from('parcels')
+            .delete()
+            .eq('id', item.parcelId);
+          if (deleteError) {
+            throw new Error(`PostgreSQL delete failed: ${deleteError.message}`);
+          }
+        }
       } else {
-        // Offline-first local simulation when Supabase keys are not yet configured
-        await updateParcelSyncState(parcel.id, 'synced');
+        await updateParcelSyncState(item.parcelId, 'uploading');
+
+        const parcel = await getParcelById(item.parcelId);
+        if (!parcel) {
+          await removeSyncQueueItem(item.id);
+          continue;
+        }
+
+        if (isSupabaseConfigured && supabase) {
+          await upsertParcelToSupabase(parcel);
+          await updateParcelSyncState(parcel.id, 'synced', null);
+        } else {
+          // Offline-first local simulation when Supabase keys are not yet configured
+          await updateParcelSyncState(parcel.id, 'synced');
+        }
       }
 
       await removeSyncQueueItem(item.id);
@@ -126,8 +146,23 @@ export async function processSyncQueue(): Promise<SyncRunResult> {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown sync error';
       await updateSyncQueueItemStatus(item.id, 'failed', msg);
-      await updateParcelSyncState(item.parcelId, 'failed');
+      if (isParcelMutation) {
+        await updateParcelSyncState(item.parcelId, 'failed');
+      }
       failedCount += 1;
+    }
+  }
+
+  if (isSupabaseConfigured && supabase && (syncedCount > 0 || failedCount > 0)) {
+    try {
+      await supabase.from('sync_logs').insert({
+        device_id: `mobile-${Platform.OS}`,
+        staff_id: null,
+        synced_count: syncedCount,
+        failed_count: failedCount,
+      });
+    } catch {
+      // Never fail sync due to audit log insertion issues
     }
   }
 

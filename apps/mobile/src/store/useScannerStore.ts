@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   BarcodeFormat,
   BatchRecord,
@@ -23,6 +24,7 @@ import {
 import { playDuplicateAlert, playSuccessBell } from '../lib/sound';
 import { saveOrganizedParcelPhoto } from '../lib/imageStorage';
 import { useAuthStore } from './useAuthStore';
+import { useNotificationStore } from './useNotificationStore';
 import { useSyncStore } from './useSyncStore';
 
 export interface LastScanFeedback {
@@ -74,6 +76,8 @@ interface ScannerState {
   ) => Promise<void>;
 }
 
+const SETTINGS_STORAGE_KEY = 'scantrack_scanner_settings_v1';
+
 const DEFAULT_SETTINGS: ScannerSettings = {
   continuousAutoScan: true,
   autoCapturePhoto: true,
@@ -97,6 +101,15 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
   isHydrated: false,
 
   hydrate: async () => {
+    try {
+      const saved = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<ScannerSettings>;
+        set({ settings: { ...DEFAULT_SETTINGS, ...parsed } });
+      }
+    } catch {
+      // Ignore corrupt or unreadable stored settings
+    }
     await get().refreshData();
     await useSyncStore.getState().refreshQueue();
     set({ isHydrated: true });
@@ -120,10 +133,11 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
   flipCamera: () =>
     set((s) => ({ cameraPosition: s.cameraPosition === 'back' ? 'front' : 'back' })),
 
-  updateSetting: (key, value) =>
-    set((s) => ({
-      settings: { ...s.settings, [key]: value },
-    })),
+  updateSetting: (key, value) => {
+    const nextSettings = { ...get().settings, [key]: value };
+    set({ settings: nextSettings });
+    AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(nextSettings)).catch(() => {});
+  },
 
   toggleSelectParcel: (id) =>
     set((s) => ({
@@ -150,10 +164,10 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
     const cleanTracking = trackingNumber.trim();
     const { settings, activeBatch } = get();
     const profile = useAuthStore.getState().profile ?? {
-      id: 'staff-wh-4082',
-      staffCode: 'WH-4082',
-      fullName: 'M. Vance',
-      hubName: 'ORD-North Distribution Hub',
+      id: 'personal-device',
+      staffCode: 'PERSONAL',
+      fullName: 'Personal Scanner',
+      hubName: 'Personal Hub',
     };
 
     const nowIso = new Date().toISOString();
@@ -200,6 +214,13 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
         timestamp: Date.now(),
       };
       set({ lastFeedback: feedback });
+      useNotificationStore.getState().notify({
+        type: 'duplicate',
+        title: 'Duplicate Blocked',
+        subtitle: cleanTracking,
+        badge: 'DUP',
+        actionRoute: '/scan-feedback',
+      });
       return feedback;
     }
 
@@ -257,7 +278,7 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
       status: 'queued',
       retryCount: 0,
       lastError: null,
-      sizeBytes: imageSizeBytes || 280000,
+      sizeBytes: 256,
       createdAt: nowIso,
       updatedAt: nowIso,
     });
@@ -272,6 +293,13 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
       timestamp: Date.now(),
     };
     set({ lastFeedback: feedback });
+    useNotificationStore.getState().notify({
+      type: 'success',
+      title: `${courier} Scanned`,
+      subtitle: cleanTracking,
+      badge: barcodeFormat,
+      actionRoute: `/parcel/${parcelId}`,
+    });
     return feedback;
   },
 
@@ -286,16 +314,36 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
       status: 'active',
       startedAt: nowIso,
       closedAt: null,
-      staffId: profile?.id ?? 'staff-wh-4082',
-      staffName: profile?.fullName ?? 'M. Vance',
-      hubName: profile?.hubName ?? 'ORD-North Distribution Hub',
+      staffId: profile?.id ?? 'personal-device',
+      staffName: profile?.fullName ?? 'Personal Scanner',
+      hubName: profile?.hubName ?? 'Personal Hub',
       parcelCount: 0,
       duplicateCount: 0,
       imageCount: 0,
       synced: false,
     };
     await createBatch(batch);
+    await enqueueSyncItem({
+      id: `sq-${batch.id}`,
+      parcelId: batch.id,
+      trackingNumber: batch.code,
+      operation: 'upsert_batch',
+      payloadJson: JSON.stringify({ batchId: batch.id }),
+      status: 'queued',
+      retryCount: 0,
+      lastError: null,
+      sizeBytes: 512,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
     await get().refreshData();
+    await useSyncStore.getState().refreshQueue();
+    useNotificationStore.getState().notify({
+      type: 'info',
+      title: 'Batch Started',
+      subtitle: `${batch.code} · ${batch.name}`,
+      badge: 'BATCH',
+    });
     return batch;
   },
 
@@ -303,13 +351,58 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
     const active = get().activeBatch;
     if (!active) return;
     await closeBatchById(active.id);
+    const nowIso = new Date().toISOString();
+    await enqueueSyncItem({
+      id: `sq-close-${active.id}`,
+      parcelId: active.id,
+      trackingNumber: active.code,
+      operation: 'upsert_batch',
+      payloadJson: JSON.stringify({ batchId: active.id }),
+      status: 'queued',
+      retryCount: 0,
+      lastError: null,
+      sizeBytes: 512,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
     await get().refreshData();
+    await useSyncStore.getState().refreshQueue();
+    useNotificationStore.getState().notify({
+      type: 'info',
+      title: 'Batch Closed',
+      subtitle: active.code,
+      badge: 'DONE',
+    });
   },
 
   removeParcel: async (id: string) => {
+    const target = get().parcels.find((p) => p.id === id);
     await deleteParcelById(id);
+    if (target && target.syncStatus === 'synced') {
+      const nowIso = new Date().toISOString();
+      await enqueueSyncItem({
+        id: `sq-del-${id}`,
+        parcelId: id,
+        trackingNumber: target.trackingNumber,
+        operation: 'delete_parcel',
+        payloadJson: JSON.stringify({ parcelId: id, remoteImagePath: target.remoteImagePath }),
+        status: 'queued',
+        retryCount: 0,
+        lastError: null,
+        sizeBytes: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
     await get().refreshData();
     await useSyncStore.getState().refreshQueue();
+    if (target) {
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: 'Record Deleted',
+        subtitle: target.trackingNumber,
+      });
+    }
   },
 
   organizeParcel: async (id, updates) => {
@@ -328,6 +421,21 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
       imageFilename: filename,
       remoteImagePath: fullRelativePath,
     });
+    const nowIso = new Date().toISOString();
+    await enqueueSyncItem({
+      id: `sq-${id}`,
+      parcelId: id,
+      trackingNumber: updates.trackingNumber,
+      operation: 'upsert_parcel',
+      payloadJson: JSON.stringify({ parcelId: id, trackingNumber: updates.trackingNumber }),
+      status: 'queued',
+      retryCount: 0,
+      lastError: null,
+      sizeBytes: 256,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
     await get().refreshData();
+    await useSyncStore.getState().refreshQueue();
   },
 }));

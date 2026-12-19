@@ -8,6 +8,7 @@ import type {
   SyncQueueItem,
   SyncStatus,
 } from '@scantrack/shared';
+import { isSupabaseConfigured } from './supabase';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 
@@ -149,6 +150,8 @@ function mapSyncRow(row: Record<string, unknown>): SyncQueueItem {
 }
 
 async function seedInitialDataIfEmpty(db: SQLite.SQLiteDatabase): Promise<void> {
+  if (isSupabaseConfigured) return;
+
   const existing = await db.getFirstAsync<{ count: number }>('SELECT COUNT(*) as count FROM batches');
   if (existing && existing.count > 0) return;
 
@@ -289,6 +292,20 @@ export async function getActiveBatch(): Promise<BatchRecord | null> {
     `SELECT * FROM batches WHERE status = 'active' ORDER BY started_at DESC LIMIT 1`
   );
   return row ? mapBatchRow(row) : null;
+}
+
+export async function getBatchById(id: string): Promise<BatchRecord | null> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<Record<string, unknown>>(
+    `SELECT * FROM batches WHERE id = ? LIMIT 1`,
+    [id]
+  );
+  return row ? mapBatchRow(row) : null;
+}
+
+export async function markBatchSynced(id: string, synced: boolean): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(`UPDATE batches SET synced = ? WHERE id = ?`, [synced ? 1 : 0, id]);
 }
 
 export async function createBatch(batch: BatchRecord): Promise<void> {
@@ -470,8 +487,24 @@ export async function updateParcelSyncState(
 
 export async function deleteParcelById(id: string): Promise<void> {
   const db = await getDatabase();
+  const parcel = await getParcelById(id);
   await db.runAsync(`DELETE FROM parcels WHERE id = ?`, [id]);
   await db.runAsync(`DELETE FROM sync_queue WHERE parcel_id = ?`, [id]);
+
+  if (parcel) {
+    if (parcel.status === 'duplicate') {
+      await db.runAsync(
+        `UPDATE batches SET duplicate_count = MAX(0, duplicate_count - 1) WHERE id = ?`,
+        [parcel.batchId]
+      );
+    } else {
+      const hasImage = parcel.localImageUri || parcel.remoteImagePath ? 1 : 0;
+      await db.runAsync(
+        `UPDATE batches SET parcel_count = MAX(0, parcel_count - 1), image_count = MAX(0, image_count - ?) WHERE id = ?`,
+        [hasImage, parcel.batchId]
+      );
+    }
+  }
 }
 
 // --- Sync Queue Queries ---

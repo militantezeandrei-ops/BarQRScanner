@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "build:dev": "eas build --profile development --platform android",
     "build:preview": "eas build --profile preview --platform android",
-    "build:prod": "eas build --profile production --platform all"
+    "build:prod": "eas build --profile production --platform all",
+    "eas-build-post-install": "node ./scripts/ensure-linux-lightningcss.js"
   },
   "dependencies": {
     "@expo-google-fonts/inter": "^0.2.3",

@@ -401,7 +401,7 @@ export default function LiveScannerScreen() {
       </View>
 
       {/* Non-Obstructing Recent Scans Strip */}
-      <View className="px-4 pb-3">
+      <View className="px-4 pb-24">
         <View className="bg-dark-surface-container-low/95 border border-dark-outline-variant rounded-md p-2.5 gap-1.5">
           <View className="flex-row items-center justify-between px-1">
             <Text className="font-medium text-xs text-dark-on-surface-variant">

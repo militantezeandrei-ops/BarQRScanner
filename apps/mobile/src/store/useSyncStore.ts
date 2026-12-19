@@ -3,6 +3,7 @@ import NetInfo from '@react-native-community/netinfo';
 import type { SyncQueueItem } from '@scantrack/shared';
 import { listSyncQueue } from '../lib/sqlite';
 import { processSyncQueue, SyncRunResult } from '../lib/syncQueue';
+import { useNotificationStore } from './useNotificationStore';
 
 interface SyncState {
   isOnline: boolean;
@@ -71,6 +72,21 @@ export const useSyncStore = create<SyncState>((set, get) => ({
         isSyncing: false,
         lastSyncedAt: result.syncedCount > 0 ? new Date().toISOString() : get().lastSyncedAt,
       });
+      if (result.syncedCount > 0 && result.failedCount === 0) {
+        useNotificationStore.getState().notify({
+          type: 'sync',
+          title: 'Synced to Database',
+          subtitle: `${result.syncedCount} barcode text record${result.syncedCount === 1 ? '' : 's'} saved`,
+          badge: 'DB',
+        });
+      } else if (result.failedCount > 0) {
+        useNotificationStore.getState().notify({
+          type: 'error',
+          title: 'Sync Incomplete',
+          subtitle: `${result.failedCount} failed · ${result.remainingCount} queued`,
+          badge: 'ERR',
+        });
+      }
       return result;
     } catch {
       set({ isSyncing: false });
