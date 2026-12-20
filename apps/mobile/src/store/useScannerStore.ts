@@ -5,12 +5,13 @@ import {
   BatchRecord,
   buildOrganizedImagePath,
   CourierCode,
+  COURIERS,
   formatDateFolder,
   formatTimeHms,
   ParcelListType,
   ParcelRecord,
   ScannerSettings,
-  validateAndDetectPhCourier,
+  validateScanForSelectedCourier,
 } from '@scantrack/shared';
 import {
   clearAllLocalData,
@@ -148,7 +149,7 @@ interface ScannerState {
   verifiedRefundCount: number;
   selectedParcelIds: string[];
   isPaused: boolean;
-  dropOffMode: boolean;
+  selectedScannerCourier: CourierCode;
   activeListType: ParcelListType;
   torchEnabled: boolean;
   zoomLevel: number;
@@ -160,7 +161,7 @@ interface ScannerState {
   hydrate: () => Promise<void>;
   refreshData: () => Promise<void>;
   togglePause: () => void;
-  toggleDropOffMode: () => void;
+  setSelectedScannerCourier: (courier: CourierCode) => void;
   setActiveListType: (listType: ParcelListType) => void;
   toggleRefundMode: () => void;
   toggleTorch: () => void;
@@ -196,6 +197,7 @@ interface ScannerState {
 }
 
 const SETTINGS_STORAGE_KEY = 'scantrack_scanner_settings_v2';
+const SELECTED_COURIER_STORAGE_KEY = 'scantrack_selected_courier_v1';
 
 const DEFAULT_SETTINGS: ScannerSettings = {
   continuousAutoScan: true,
@@ -281,7 +283,7 @@ export const useScannerStore = create<ScannerState>((set, get) => {
     verifiedRefundCount: 0,
     selectedParcelIds: [],
     isPaused: false,
-    dropOffMode: false,
+    selectedScannerCourier: 'LEX/Lazada',
     activeListType: 'normal',
     torchEnabled: false,
     zoomLevel: 1.0,
@@ -301,10 +303,16 @@ export const useScannerStore = create<ScannerState>((set, get) => {
 
       try {
         try {
-          const saved = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
+          const [saved, savedCourier] = await Promise.all([
+            AsyncStorage.getItem(SETTINGS_STORAGE_KEY),
+            AsyncStorage.getItem(SELECTED_COURIER_STORAGE_KEY),
+          ]);
           if (saved) {
             const parsed = JSON.parse(saved) as Partial<ScannerSettings>;
             set({ settings: { ...DEFAULT_SETTINGS, ...parsed } });
+          }
+          if (savedCourier && (COURIERS as string[]).includes(savedCourier)) {
+            set({ selectedScannerCourier: savedCourier as CourierCode });
           }
         } catch {
           // Ignore corrupt or unreadable stored settings
@@ -334,7 +342,10 @@ export const useScannerStore = create<ScannerState>((set, get) => {
     },
 
     togglePause: () => set((s) => ({ isPaused: !s.isPaused })),
-    toggleDropOffMode: () => set((s) => ({ dropOffMode: !s.dropOffMode })),
+    setSelectedScannerCourier: (courier) => {
+      set({ selectedScannerCourier: courier });
+      AsyncStorage.setItem(SELECTED_COURIER_STORAGE_KEY, courier).catch(() => {});
+    },
     setActiveListType: (listType) => set({ activeListType: listType }),
     toggleRefundMode: () =>
       set((s) => ({
@@ -368,13 +379,14 @@ export const useScannerStore = create<ScannerState>((set, get) => {
     clearLastFeedback: () => set({ lastFeedback: null }),
 
     processScan: async ({ trackingNumber, barcodeFormat, courierOverride }) => {
-      const { settings, dropOffMode, activeListType } = get();
-      const match = validateAndDetectPhCourier(trackingNumber, { dropOffMode });
-      const resolvedCourier = courierOverride ?? match.courier;
-      if (!match.valid || !resolvedCourier) {
+      const { settings, selectedScannerCourier, activeListType } = get();
+      const targetCourier = courierOverride ?? selectedScannerCourier;
+      const match = validateScanForSelectedCourier(trackingNumber, targetCourier);
+      if (!match.valid || !match.courier) {
         return null;
       }
 
+      const resolvedCourier = match.courier;
       const cleanTracking = match.normalizedCode;
       const profile = useAuthStore.getState().profile ?? {
         id: 'personal-device',
@@ -602,10 +614,12 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       });
 
       useNotificationStore.getState().notify({
-        type: 'success',
-        title: 'Photo Saved Locally',
-        subtitle: target.trackingNumber,
-        badge: 'JPG',
+        type: saved.savedToGallery ? 'success' : 'info',
+        title: saved.savedToGallery ? 'Saved to Gallery' : 'Saved Locally',
+        subtitle: saved.savedToGallery
+          ? target.trackingNumber
+          : 'Allow Photos access to save in Gallery',
+        badge: saved.savedToGallery ? 'GAL' : 'JPG',
         actionRoute: `/viewer/${parcelId}`,
       });
 

@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   View,
@@ -68,21 +69,31 @@ export default function SettingsScreen() {
     }
   }, [isFocused]);
 
-  const resetModalState = () => {
+  const resetModalState = useCallback(() => {
     setCurrentInput('');
     setNewInput('');
     setConfirmInput('');
     setShowPassword(false);
     setModalError(null);
     setSubmitting(false);
-  };
+  }, []);
 
-  const closeModal = () => {
+  const closeModal = useCallback(() => {
     if (submitting) return;
     resetModalState();
     setPendingDeleteAfterSet(false);
     setModalMode(null);
-  };
+  }, [submitting, resetModalState]);
+
+  // Dismiss in-screen overlay cleanly with Android hardware back button
+  useEffect(() => {
+    if (modalMode === null) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeModal();
+      return true;
+    });
+    return () => sub.remove();
+  }, [modalMode, closeModal]);
 
   const openPasswordModal = (mode: Exclude<SecurityModalMode, null>, deleteAfter = false) => {
     resetModalState();
@@ -289,6 +300,169 @@ export default function SettingsScreen() {
       : pendingDeleteAfterSet
       ? 'Create a delete password first to protect your scan data. You will confirm it next before clearing.'
       : 'Require a password before Clear All Local Data can remove records and photos.';
+
+  const overlayContent = (
+    <ScrollView
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={styles.overlayScrollContent}
+    >
+      <View className="w-full max-w-[360px] bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 gap-3.5">
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row items-center gap-2 flex-1">
+            <View
+              className={`w-8 h-8 rounded-full items-center justify-center ${
+                modalMode === 'confirm_delete' ? 'bg-duplicate-tint' : 'bg-emerald-tint'
+              }`}
+            >
+              <MaterialIcons
+                name={modalMode === 'confirm_delete' ? 'delete-forever' : 'lock'}
+                size={18}
+                color={modalMode === 'confirm_delete' ? '#DC2626' : '#065F46'}
+              />
+            </View>
+            <Text className="font-bold text-base text-light-on-surface flex-1" numberOfLines={1}>
+              {modalTitle}
+            </Text>
+          </View>
+          <Pressable onPress={closeModal} hitSlop={8} accessibilityLabel="Close dialog">
+            <MaterialIcons name="close" size={20} color="#64748B" />
+          </Pressable>
+        </View>
+
+        <Text className="font-sans text-xs text-light-on-surface-variant leading-4">
+          {modalSubtitle}
+        </Text>
+
+        {modalMode === 'change' || modalMode === 'confirm_delete' ? (
+          <View className="gap-1">
+            <Text className="font-medium text-xs text-light-on-surface">
+              {modalMode === 'change' ? 'Current password' : 'Password'}
+            </Text>
+            <View className="flex-row items-center bg-light-surface-container-low border border-light-outline-variant rounded-md px-3">
+              <TextInput
+                value={currentInput}
+                onChangeText={(v) => {
+                  setCurrentInput(v);
+                  if (modalError) setModalError(null);
+                }}
+                placeholder={modalMode === 'change' ? 'Enter current password' : 'Enter password'}
+                placeholderTextColor="#64748B"
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+                autoCorrect={false}
+                className="flex-1 py-2.5 text-sm text-light-on-surface font-mono"
+              />
+              <Pressable
+                onPress={() => setShowPassword((prev) => !prev)}
+                hitSlop={8}
+                accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+              >
+                <MaterialIcons
+                  name={showPassword ? 'visibility-off' : 'visibility'}
+                  size={18}
+                  color="#64748B"
+                />
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
+        {modalMode === 'set' || modalMode === 'change' ? (
+          <>
+            <View className="gap-1">
+              <Text className="font-medium text-xs text-light-on-surface">
+                {modalMode === 'change' ? 'New password' : 'Password'}
+              </Text>
+              <View className="flex-row items-center bg-light-surface-container-low border border-light-outline-variant rounded-md px-3">
+                <TextInput
+                  value={newInput}
+                  onChangeText={(v) => {
+                    setNewInput(v);
+                    if (modalError) setModalError(null);
+                  }}
+                  placeholder="At least 4 characters"
+                  placeholderTextColor="#64748B"
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  className="flex-1 py-2.5 text-sm text-light-on-surface font-mono"
+                />
+                <Pressable
+                  onPress={() => setShowPassword((prev) => !prev)}
+                  hitSlop={8}
+                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  <MaterialIcons
+                    name={showPassword ? 'visibility-off' : 'visibility'}
+                    size={18}
+                    color="#64748B"
+                  />
+                </Pressable>
+              </View>
+            </View>
+
+            <View className="gap-1">
+              <Text className="font-medium text-xs text-light-on-surface">
+                Confirm {modalMode === 'change' ? 'new ' : ''}password
+              </Text>
+              <View className="flex-row items-center bg-light-surface-container-low border border-light-outline-variant rounded-md px-3">
+                <TextInput
+                  value={confirmInput}
+                  onChangeText={(v) => {
+                    setConfirmInput(v);
+                    if (modalError) setModalError(null);
+                  }}
+                  placeholder="Re-enter password"
+                  placeholderTextColor="#64748B"
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  className="flex-1 py-2.5 text-sm text-light-on-surface font-mono"
+                />
+              </View>
+            </View>
+          </>
+        ) : null}
+
+        {modalError ? (
+          <View className="flex-row items-center gap-1.5 rounded-md bg-duplicate-tint border border-duplicate/30 px-2.5 py-2">
+            <MaterialIcons name="error-outline" size={15} color="#DC2626" />
+            <Text className="font-medium text-xs text-on-duplicate-tint flex-1">
+              {modalError}
+            </Text>
+          </View>
+        ) : null}
+
+        <View className="flex-row items-center gap-2.5 pt-1">
+          <Pressable
+            onPress={closeModal}
+            disabled={submitting}
+            className="flex-1 py-2.5 rounded-md bg-light-surface-container-low border border-light-outline-variant items-center active:opacity-80"
+          >
+            <Text className="font-medium text-xs text-light-on-surface">Cancel</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => void handleSubmitModal()}
+            disabled={submitting}
+            className={`flex-1 py-2.5 rounded-md items-center flex-row justify-center gap-1.5 active:opacity-85 ${
+              modalMode === 'confirm_delete' ? 'bg-light-error' : 'bg-light-primary'
+            }`}
+          >
+            {submitting ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
+            <Text className="font-medium text-xs text-white">
+              {modalMode === 'confirm_delete'
+                ? 'Delete All'
+                : modalMode === 'change'
+                ? 'Update'
+                : pendingDeleteAfterSet
+                ? 'Save & Continue'
+                : 'Save Password'}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    </ScrollView>
+  );
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-light-surface">
@@ -574,185 +748,36 @@ export default function SettingsScreen() {
         </View>
       </ScrollView>
 
-      {/* Password Modal (cross-platform; Android has no Alert.prompt) */}
-      <Modal
-        visible={modalMode !== null}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={closeModal}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={{
-            flex: 1,
-            backgroundColor: 'rgba(11, 15, 20, 0.65)',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-        >
-          <View className="w-full max-w-[360px] bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 gap-3.5">
-            <View className="flex-row items-center justify-between gap-2">
-              <View className="flex-row items-center gap-2 flex-1">
-                <View
-                  className={`w-8 h-8 rounded-full items-center justify-center ${
-                    modalMode === 'confirm_delete' ? 'bg-duplicate-tint' : 'bg-emerald-tint'
-                  }`}
-                >
-                  <MaterialIcons
-                    name={modalMode === 'confirm_delete' ? 'delete-forever' : 'lock'}
-                    size={18}
-                    color={modalMode === 'confirm_delete' ? '#DC2626' : '#065F46'}
-                  />
-                </View>
-                <Text className="font-bold text-base text-light-on-surface flex-1" numberOfLines={1}>
-                  {modalTitle}
-                </Text>
-              </View>
-              <Pressable onPress={closeModal} hitSlop={8} accessibilityLabel="Close dialog">
-                <MaterialIcons name="close" size={20} color="#64748B" />
-              </Pressable>
-            </View>
-
-            <Text className="font-sans text-xs text-light-on-surface-variant leading-4">
-              {modalSubtitle}
-            </Text>
-
-            {modalMode === 'change' || modalMode === 'confirm_delete' ? (
-              <View className="gap-1">
-                <Text className="font-medium text-xs text-light-on-surface">
-                  {modalMode === 'change' ? 'Current password' : 'Password'}
-                </Text>
-                <View className="flex-row items-center bg-light-surface-container-low border border-light-outline-variant rounded-md px-3">
-                  <TextInput
-                    value={currentInput}
-                    onChangeText={(v) => {
-                      setCurrentInput(v);
-                      if (modalError) setModalError(null);
-                    }}
-                    placeholder={modalMode === 'change' ? 'Enter current password' : 'Enter password'}
-                    placeholderTextColor="#64748B"
-                    secureTextEntry={!showPassword}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    autoFocus
-                    className="flex-1 py-2.5 text-sm text-light-on-surface font-mono"
-                  />
-                  <Pressable
-                    onPress={() => setShowPassword((prev) => !prev)}
-                    hitSlop={8}
-                    accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    <MaterialIcons
-                      name={showPassword ? 'visibility-off' : 'visibility'}
-                      size={18}
-                      color="#64748B"
-                    />
-                  </Pressable>
-                </View>
-              </View>
-            ) : null}
-
-            {modalMode === 'set' || modalMode === 'change' ? (
-              <>
-                <View className="gap-1">
-                  <Text className="font-medium text-xs text-light-on-surface">
-                    {modalMode === 'change' ? 'New password' : 'Password'}
-                  </Text>
-                  <View className="flex-row items-center bg-light-surface-container-low border border-light-outline-variant rounded-md px-3">
-                    <TextInput
-                      value={newInput}
-                      onChangeText={(v) => {
-                        setNewInput(v);
-                        if (modalError) setModalError(null);
-                      }}
-                      placeholder="At least 4 characters"
-                      placeholderTextColor="#64748B"
-                      secureTextEntry={!showPassword}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      autoFocus={modalMode === 'set'}
-                      className="flex-1 py-2.5 text-sm text-light-on-surface font-mono"
-                    />
-                    <Pressable
-                      onPress={() => setShowPassword((prev) => !prev)}
-                      hitSlop={8}
-                      accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                    >
-                      <MaterialIcons
-                        name={showPassword ? 'visibility-off' : 'visibility'}
-                        size={18}
-                        color="#64748B"
-                      />
-                    </Pressable>
-                  </View>
-                </View>
-
-                <View className="gap-1">
-                  <Text className="font-medium text-xs text-light-on-surface">
-                    Confirm {modalMode === 'change' ? 'new ' : ''}password
-                  </Text>
-                  <View className="flex-row items-center bg-light-surface-container-low border border-light-outline-variant rounded-md px-3">
-                    <TextInput
-                      value={confirmInput}
-                      onChangeText={(v) => {
-                        setConfirmInput(v);
-                        if (modalError) setModalError(null);
-                      }}
-                      placeholder="Re-enter password"
-                      placeholderTextColor="#64748B"
-                      secureTextEntry={!showPassword}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      className="flex-1 py-2.5 text-sm text-light-on-surface font-mono"
-                    />
-                  </View>
-                </View>
-              </>
-            ) : null}
-
-            {modalError ? (
-              <View className="flex-row items-center gap-1.5 rounded-md bg-duplicate-tint border border-duplicate/30 px-2.5 py-2">
-                <MaterialIcons name="error-outline" size={15} color="#DC2626" />
-                <Text className="font-medium text-xs text-on-duplicate-tint flex-1">
-                  {modalError}
-                </Text>
-              </View>
-            ) : null}
-
-            <View className="flex-row items-center gap-2.5 pt-1">
-              <Pressable
-                onPress={closeModal}
-                disabled={submitting}
-                className="flex-1 py-2.5 rounded-md bg-light-surface-container-low border border-light-outline-variant items-center active:opacity-80"
-              >
-                <Text className="font-medium text-xs text-light-on-surface">Cancel</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => void handleSubmitModal()}
-                disabled={submitting}
-                className={`flex-1 py-2.5 rounded-md items-center flex-row justify-center gap-1.5 active:opacity-85 ${
-                  modalMode === 'confirm_delete' ? 'bg-light-error' : 'bg-light-primary'
-                }`}
-              >
-                {submitting ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : null}
-                <Text className="font-medium text-xs text-white">
-                  {modalMode === 'confirm_delete'
-                    ? 'Delete All'
-                    : modalMode === 'change'
-                    ? 'Update'
-                    : pendingDeleteAfterSet
-                    ? 'Save & Continue'
-                    : 'Save Password'}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      {/* Glitch-free in-screen overlay (replaces native Modal + Android KAV flicker) */}
+      {modalMode !== null ? (
+        <View style={styles.overlayBackdrop}>
+          {Platform.OS === 'ios' ? (
+            <KeyboardAvoidingView behavior="padding" style={styles.overlayFlex}>
+              {overlayContent}
+            </KeyboardAvoidingView>
+          ) : (
+            <View style={styles.overlayFlex}>{overlayContent}</View>
+          )}
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  overlayBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(11, 15, 20, 0.65)',
+    zIndex: 50,
+    elevation: 20,
+  },
+  overlayFlex: {
+    flex: 1,
+  },
+  overlayScrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+});

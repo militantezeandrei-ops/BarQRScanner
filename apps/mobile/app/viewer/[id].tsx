@@ -47,8 +47,15 @@ export default function FullScreenParcelImageViewerScreen() {
   const handleSaveToDevice = async () => {
     if (!parcel.localImageUri) return;
     try {
-      await saveImageToDeviceGallery(parcel.localImageUri);
-      Alert.alert('Saved', `${parcel.imageFilename} saved to Photos.`);
+      const saved = await saveImageToDeviceGallery(parcel.localImageUri);
+      if (saved) {
+        Alert.alert('Saved', `${parcel.imageFilename} saved to Photos.`);
+      } else {
+        Alert.alert(
+          'Permission needed',
+          'Allow Photos access in app settings to save images to your Gallery.'
+        );
+      }
     } catch (err) {
       Alert.alert('Save failed', err instanceof Error ? err.message : 'Could not save photo.');
     }

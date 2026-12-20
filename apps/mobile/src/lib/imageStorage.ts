@@ -16,6 +16,7 @@ export interface SavedImageMeta {
   filename: string;
   relativePath: string;
   sizeBytes: number;
+  savedToGallery: boolean;
 }
 
 export async function saveOrganizedParcelPhoto(
@@ -44,12 +45,20 @@ export async function saveOrganizedParcelPhoto(
   const info = await FileSystem.getInfoAsync(targetUri, { size: true });
   const sizeBytes = info.exists && 'size' in info && typeof info.size === 'number' ? info.size : 0;
 
+  let savedToGallery = false;
+  try {
+    savedToGallery = await saveImageToDeviceGallery(targetUri);
+  } catch {
+    savedToGallery = false;
+  }
+
   return {
     localUri: targetUri,
     folderPath,
     filename,
     relativePath: fullRelativePath,
     sizeBytes,
+    savedToGallery,
   };
 }
 
@@ -85,6 +94,7 @@ export async function moveOrganizedParcelPhoto(
     filename,
     relativePath: fullRelativePath,
     sizeBytes,
+    savedToGallery: false,
   };
 }
 
@@ -117,10 +127,14 @@ export async function shareParcelImage(localUri: string): Promise<void> {
   });
 }
 
-export async function saveImageToDeviceGallery(localUri: string): Promise<void> {
-  const permission = await MediaLibrary.requestPermissionsAsync();
-  if (!permission.granted) {
-    throw new Error('Media library permission is required to save images.');
+export async function saveImageToDeviceGallery(localUri: string): Promise<boolean> {
+  const existing = await MediaLibrary.getPermissionsAsync(true);
+  if (!existing.granted) {
+    const requested = await MediaLibrary.requestPermissionsAsync(true);
+    if (!requested.granted) {
+      return false;
+    }
   }
   await MediaLibrary.saveToLibraryAsync(localUri);
+  return true;
 }

@@ -56,6 +56,7 @@ type TableListItem =
   | {
       kind: 'row';
       id: string;
+      rowNumber: number;
       parcel: ParcelRecord;
       timeHms: string;
       hasImage: boolean;
@@ -151,6 +152,7 @@ const DateSectionHeader = React.memo(function DateSectionHeader({
 });
 
 const ParcelTableRow = React.memo(function ParcelTableRow({
+  rowNumber,
   parcel,
   timeHms,
   hasImage,
@@ -158,6 +160,7 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
   onCopySingle,
   onPhotoPress,
 }: {
+  rowNumber: number;
   parcel: ParcelRecord;
   timeHms: string;
   hasImage: boolean;
@@ -182,6 +185,10 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
 
   return (
     <View style={styles.row}>
+      <Text allowFontScaling={false} numberOfLines={1} style={styles.numText}>
+        {rowNumber}
+      </Text>
+
       <View style={styles.imgCol}>
         <Pressable
           onPress={handlePressPhoto}
@@ -381,16 +388,19 @@ export default function ScansTableScreen() {
       offset += HEADER_HEIGHT;
 
       if (isExpanded) {
+        let idx = 1;
         for (const parcel of bucket) {
           items.push({
             kind: 'row',
             id: parcel.id,
+            rowNumber: idx,
             parcel,
             timeHms: getParcelDisplayMeta(parcel).timeHms,
             hasImage: Boolean(parcel.localImageUri),
           });
           layouts.push({ length: ROW_HEIGHT, offset });
           offset += ROW_HEIGHT;
+          idx += 1;
         }
       }
 
@@ -509,6 +519,7 @@ export default function ScansTableScreen() {
       }
       return (
         <ParcelTableRow
+          rowNumber={item.rowNumber}
           parcel={item.parcel}
           timeHms={item.timeHms}
           hasImage={item.hasImage}
@@ -765,8 +776,11 @@ export default function ScansTableScreen() {
         </ScrollView>
       </View>
 
-      {/* Compact Table Column Header */}
+      {/* Compact Table Column Header: # | IMG | TRACKING CODE | COURIER | TIME */}
       <View style={styles.tableHeader}>
+        <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderNum]}>
+          #
+        </Text>
         <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderImg]}>
           IMG
         </Text>
@@ -867,20 +881,24 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
     color: '#475569',
   },
+  colHeaderNum: {
+    width: 26,
+    textAlign: 'center',
+  },
   colHeaderImg: {
-    width: 24,
+    width: 22,
     textAlign: 'center',
   },
   colHeaderCode: {
     flex: 1,
-    paddingLeft: 6,
+    paddingLeft: 5,
   },
   colHeaderCourier: {
-    width: 78,
+    width: 74,
     textAlign: 'center',
   },
   colHeaderTime: {
-    width: 56,
+    width: 52,
     textAlign: 'right',
   },
   listContent: {
@@ -953,8 +971,16 @@ const styles = StyleSheet.create({
     borderBottomColor: '#E2E8F0',
     paddingHorizontal: 8,
   },
+  numText: {
+    width: 26,
+    fontFamily: 'JetBrainsMono_500Medium',
+    fontSize: 9.5,
+    lineHeight: 12,
+    color: '#64748B',
+    textAlign: 'center',
+  },
   imgCol: {
-    width: 24,
+    width: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -977,7 +1003,7 @@ const styles = StyleSheet.create({
   codeCol: {
     flex: 1,
     minWidth: 0,
-    paddingLeft: 6,
+    paddingLeft: 5,
     paddingRight: 4,
     justifyContent: 'center',
   },
@@ -988,7 +1014,7 @@ const styles = StyleSheet.create({
     color: '#0F172A',
   },
   courierCol: {
-    width: 78,
+    width: 74,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 2,
@@ -1006,11 +1032,11 @@ const styles = StyleSheet.create({
     lineHeight: 11,
   },
   timeCol: {
-    width: 56,
+    width: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 4,
+    gap: 3,
   },
   timeText: {
     fontFamily: 'JetBrainsMono_500Medium',

@@ -146,6 +146,7 @@ const PH_COURIER_PATTERNS: Array<{ courier: CourierCode; patterns: RegExp[] }> =
       /^LXPH[A-Z0-9]{8,16}$/,
       /^LEL[A-Z0-9]{8,16}$/,
       /^LZD[A-Z0-9]{8,16}$/,
+      /^LP\d{12,16}$/,
       /^MPDS-\d{6,12}-\d{3,6}$/,
       /^MP\d{8,14}$/,
       /^[A-Z]\d{2}MP\d{8,14}$/,
@@ -291,6 +292,174 @@ export function validateAndDetectPhCourier(
     normalizedCode: code,
     courier: null,
     reason: 'Not a PH courier format',
+  };
+}
+
+export interface SelectedCourierValidationResult {
+  valid: boolean;
+  normalizedCode: string;
+  courier: CourierCode | null;
+  detectedCourier: CourierCode | null;
+  mismatch: boolean;
+  isFallbackCode: boolean;
+  reason?: string;
+}
+
+const SHORT_SORT_CODE_REGEX = /^[A-Z0-9]{1,3}-[A-Z0-9]{2,4}(-[A-Z0-9]{1,4})?$/;
+
+/**
+ * Validates a scanned barcode/QR against a manually selected PH courier.
+ * - Never auto-sorts: if the code matches a different PH courier's format,
+ *   returns mismatch: true with detectedCourier so the UI warns the user.
+ * - When the main courier barcode is destroyed, accepts surviving non-link
+ *   barcodes (e.g. Shopee/Lazada/TikTok Order IDs) under selectedCourier,
+ *   still blocking URLs/links, phone numbers, and short routing/sort codes.
+ */
+export function validateScanForSelectedCourier(
+  rawValue: string,
+  selectedCourier: CourierCode
+): SelectedCourierValidationResult {
+  const trimmed = rawValue.trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      normalizedCode: '',
+      courier: null,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: false,
+      reason: 'Empty code',
+    };
+  }
+
+  if (/\s/.test(trimmed)) {
+    return {
+      valid: false,
+      normalizedCode: trimmed.toUpperCase(),
+      courier: null,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: false,
+      reason: 'Contains whitespace',
+    };
+  }
+
+  const lower = trimmed.toLowerCase();
+  if (
+    REJECTED_PREFIXES.some((prefix) => lower.startsWith(prefix)) ||
+    trimmed.includes('://') ||
+    REJECTED_CHARS_REGEX.test(trimmed) ||
+    DOMAIN_TLD_REGEX.test(trimmed)
+  ) {
+    return {
+      valid: false,
+      normalizedCode: trimmed.toUpperCase(),
+      courier: null,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: false,
+      reason: 'Links excluded',
+    };
+  }
+
+  const code = trimmed.toUpperCase();
+
+  if (
+    code.length < 8 ||
+    code.length > 30 ||
+    !/^[A-Z0-9-]+$/.test(code) ||
+    code.startsWith('-') ||
+    code.endsWith('-') ||
+    code.includes('--')
+  ) {
+    return {
+      valid: false,
+      normalizedCode: code,
+      courier: null,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: false,
+      reason: 'Invalid barcode format',
+    };
+  }
+
+  if (PH_PHONE_REGEX.test(code)) {
+    return {
+      valid: false,
+      normalizedCode: code,
+      courier: null,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: false,
+      reason: 'Phone numbers excluded',
+    };
+  }
+
+  let matchedCourier: CourierCode | null = null;
+  for (const entry of PH_COURIER_PATTERNS) {
+    if (entry.patterns.some((regex) => regex.test(code))) {
+      matchedCourier = entry.courier;
+      break;
+    }
+  }
+
+  if (matchedCourier === selectedCourier) {
+    return {
+      valid: true,
+      normalizedCode: code,
+      courier: selectedCourier,
+      detectedCourier: matchedCourier,
+      mismatch: false,
+      isFallbackCode: false,
+    };
+  }
+
+  if (matchedCourier !== null) {
+    return {
+      valid: false,
+      normalizedCode: code,
+      courier: null,
+      detectedCourier: matchedCourier,
+      mismatch: true,
+      isFallbackCode: false,
+      reason: `Belongs to ${matchedCourier}`,
+    };
+  }
+
+  // Fallback for destroyed main barcode: accept surviving non-link barcode
+  // (e.g. Order IDs) while rejecting short hub routing/sort codes & pure letters.
+  if (SHORT_SORT_CODE_REGEX.test(code)) {
+    return {
+      valid: false,
+      normalizedCode: code,
+      courier: null,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: false,
+      reason: 'Sort code excluded',
+    };
+  }
+
+  const strippedLen = code.replace(/-/g, '').length;
+  if (strippedLen >= 8 && /(?:.*\d){4,}/.test(code)) {
+    return {
+      valid: true,
+      normalizedCode: code,
+      courier: selectedCourier,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: true,
+    };
+  }
+
+  return {
+    valid: false,
+    normalizedCode: code,
+    courier: null,
+    detectedCourier: null,
+    mismatch: false,
+    isFallbackCode: false,
+    reason: 'Invalid barcode format',
   };
 }
 

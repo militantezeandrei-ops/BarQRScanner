@@ -12,15 +12,22 @@ import {
   useCameraPermission,
   useCodeScanner,
 } from 'react-native-vision-camera';
-import { ParcelListType, validateAndDetectPhCourier } from '@scantrack/shared';
+import {
+  CourierCode,
+  COURIER_COLORS,
+  ParcelListType,
+  validateScanForSelectedCourier,
+} from '@scantrack/shared';
 import { normalizeVisionCameraCodeType } from '../../src/lib/barcodeEngine';
-import { playSuccessBell } from '../../src/lib/sound';
+import { playDuplicateAlert, playSuccessBell } from '../../src/lib/sound';
 import { useScannerStore } from '../../src/store/useScannerStore';
 import { useNotificationStore } from '../../src/store/useNotificationStore';
 import { ImageActionIcon } from '../../src/components/ImageActionIcon';
+import { CourierWheelPicker } from '../../src/components/CourierWheelPicker';
 
 const SAME_CODE_REARM_MS = 2500;
 const IGNORED_NOTICE_THROTTLE_MS = 2200;
+const WRONG_COURIER_THROTTLE_MS = 2200;
 
 // Pass all 13 Android-supported ML Kit formats to prevent libbarhopper_v3.so
 // aborting with "Check failed: recognition_options.HasBarcodeFormat(CODE_93)"
@@ -52,10 +59,16 @@ const ALLOWED_WAYBILL_CODE_TYPES = new Set<string>([
 
 interface ReticleBoxFeedback {
   key: number;
-  type: 'success' | 'duplicate';
+  type: 'success' | 'duplicate' | 'wrong_courier';
   courier: string;
   isRefund: boolean;
   duplicateSourceList?: ParcelListType | null;
+}
+
+interface WrongCourierNotice {
+  code: string;
+  detectedCourier: CourierCode;
+  selectedCourier: CourierCode;
 }
 
 export default function LiveScannerScreen() {
@@ -68,14 +81,18 @@ export default function LiveScannerScreen() {
   const activeFrameCodeRef = useRef<{
     value: string;
     listType: ParcelListType;
+    courier: CourierCode;
     lastSeenAt: number;
-  }>({ value: '', listType: 'normal', lastSeenAt: 0 });
+  }>({ value: '', listType: 'normal', courier: 'LEX/Lazada', lastSeenAt: 0 });
   const lastIgnoredRef = useRef<number>(0);
+  const lastWrongRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
   const ignoredTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wrongTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isProcessingRef = useRef(false);
 
   const [isCapturingPhoto, setIsCapturingPhoto] = useState(false);
   const [ignoredNotice, setIgnoredNotice] = useState<string | null>(null);
+  const [wrongCourierNotice, setWrongCourierNotice] = useState<WrongCourierNotice | null>(null);
   const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
   const [boxFeedback, setBoxFeedback] = useState<ReticleBoxFeedback | null>(null);
 
@@ -87,7 +104,7 @@ export default function LiveScannerScreen() {
     activeCaptureId ? s.getParcelById(activeCaptureId) : null
   );
   const isPaused = useScannerStore((s) => s.isPaused);
-  const dropOffMode = useScannerStore((s) => s.dropOffMode);
+  const selectedScannerCourier = useScannerStore((s) => s.selectedScannerCourier);
   const activeListType = useScannerStore((s) => s.activeListType);
   const torchEnabled = useScannerStore((s) => s.torchEnabled);
   const zoomLevel = useScannerStore((s) => s.zoomLevel);
@@ -95,7 +112,7 @@ export default function LiveScannerScreen() {
   const lastFeedback = useScannerStore((s) => s.lastFeedback);
 
   const togglePause = useScannerStore((s) => s.togglePause);
-  const toggleDropOffMode = useScannerStore((s) => s.toggleDropOffMode);
+  const setSelectedScannerCourier = useScannerStore((s) => s.setSelectedScannerCourier);
   const toggleRefundMode = useScannerStore((s) => s.toggleRefundMode);
   const updateSetting = useScannerStore((s) => s.updateSetting);
   const toggleTorch = useScannerStore((s) => s.toggleTorch);
@@ -112,15 +129,17 @@ export default function LiveScannerScreen() {
   const activeBoxAnimRef = useRef<Animated.CompositeAnimation | null>(null);
 
   // Refs avoid stale closures inside VisionCamera's native onCodeScanned callback
-  const dropOffModeRef = useRef(dropOffMode);
+  const selectedCourierRef = useRef(selectedScannerCourier);
   const isPausedRef = useRef(isPaused);
   const continuousAutoScanRef = useRef(settings.continuousAutoScan);
+  const duplicateSoundEnabledRef = useRef(settings.duplicateSoundEnabled);
   const activeCaptureIdRef = useRef(activeCaptureId);
   const isCapturingPhotoRef = useRef(isCapturingPhoto);
   const activeListTypeRef = useRef(activeListType);
-  dropOffModeRef.current = dropOffMode;
+  selectedCourierRef.current = selectedScannerCourier;
   isPausedRef.current = isPaused;
   continuousAutoScanRef.current = settings.continuousAutoScan;
+  duplicateSoundEnabledRef.current = settings.duplicateSoundEnabled;
   activeCaptureIdRef.current = activeCaptureId;
   isCapturingPhotoRef.current = isCapturingPhoto;
   activeListTypeRef.current = activeListType;
@@ -136,9 +155,74 @@ export default function LiveScannerScreen() {
       if (ignoredTimerRef.current) {
         clearTimeout(ignoredTimerRef.current);
       }
+      if (wrongTimerRef.current) {
+        clearTimeout(wrongTimerRef.current);
+      }
       activeBoxAnimRef.current?.stop();
     };
   }, []);
+
+  const triggerBoxFeedback = useCallback(
+    (feedback: Omit<ReticleBoxFeedback, 'key'>) => {
+      activeBoxAnimRef.current?.stop();
+      const seq = ++boxAnimSeqRef.current;
+      const shouldShake = feedback.type === 'duplicate' || feedback.type === 'wrong_courier';
+
+      setBoxFeedback({
+        ...feedback,
+        key: seq,
+      });
+
+      boxScale.setValue(0.4);
+      boxOpacity.setValue(0);
+      boxShakeX.setValue(0);
+
+      const enterAnimations: Animated.CompositeAnimation[] = [
+        Animated.spring(boxScale, {
+          toValue: 1,
+          stiffness: 340,
+          damping: 16,
+          mass: 0.7,
+          useNativeDriver: true,
+        }),
+        Animated.timing(boxOpacity, {
+          toValue: 1,
+          duration: 65,
+          useNativeDriver: true,
+        }),
+      ];
+
+      if (shouldShake) {
+        enterAnimations.push(
+          Animated.sequence([
+            Animated.timing(boxShakeX, { toValue: -9, duration: 45, useNativeDriver: true }),
+            Animated.timing(boxShakeX, { toValue: 9, duration: 50, useNativeDriver: true }),
+            Animated.timing(boxShakeX, { toValue: -6, duration: 45, useNativeDriver: true }),
+            Animated.timing(boxShakeX, { toValue: 6, duration: 50, useNativeDriver: true }),
+            Animated.timing(boxShakeX, { toValue: 0, duration: 50, useNativeDriver: true }),
+          ])
+        );
+      }
+
+      const anim = Animated.sequence([
+        Animated.parallel(enterAnimations),
+        Animated.delay(520),
+        Animated.timing(boxOpacity, {
+          toValue: 0,
+          duration: 170,
+          useNativeDriver: true,
+        }),
+      ]);
+
+      activeBoxAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (finished && boxAnimSeqRef.current === seq) {
+          setBoxFeedback(null);
+        }
+      });
+    },
+    [boxOpacity, boxScale, boxShakeX]
+  );
 
   // Animate crisp check (success) or X shake (duplicate) directly inside the camera reticle box
   useEffect(() => {
@@ -146,67 +230,13 @@ export default function LiveScannerScreen() {
       return;
     }
     lastSeenTimestampRef.current = lastFeedback.timestamp;
-
-    activeBoxAnimRef.current?.stop();
-    const seq = ++boxAnimSeqRef.current;
-    const isDuplicate = lastFeedback.type === 'duplicate';
-
-    setBoxFeedback({
-      key: seq,
+    triggerBoxFeedback({
       type: lastFeedback.type,
       courier: lastFeedback.parcel.courier,
       isRefund: lastFeedback.parcel.listType === 'refund',
       duplicateSourceList: lastFeedback.originalParcel?.listType ?? null,
     });
-
-    boxScale.setValue(0.4);
-    boxOpacity.setValue(0);
-    boxShakeX.setValue(0);
-
-    const enterAnimations: Animated.CompositeAnimation[] = [
-      Animated.spring(boxScale, {
-        toValue: 1,
-        stiffness: 340,
-        damping: 16,
-        mass: 0.7,
-        useNativeDriver: true,
-      }),
-      Animated.timing(boxOpacity, {
-        toValue: 1,
-        duration: 65,
-        useNativeDriver: true,
-      }),
-    ];
-
-    if (isDuplicate) {
-      enterAnimations.push(
-        Animated.sequence([
-          Animated.timing(boxShakeX, { toValue: -9, duration: 45, useNativeDriver: true }),
-          Animated.timing(boxShakeX, { toValue: 9, duration: 50, useNativeDriver: true }),
-          Animated.timing(boxShakeX, { toValue: -6, duration: 45, useNativeDriver: true }),
-          Animated.timing(boxShakeX, { toValue: 6, duration: 50, useNativeDriver: true }),
-          Animated.timing(boxShakeX, { toValue: 0, duration: 50, useNativeDriver: true }),
-        ])
-      );
-    }
-
-    const anim = Animated.sequence([
-      Animated.parallel(enterAnimations),
-      Animated.delay(520),
-      Animated.timing(boxOpacity, {
-        toValue: 0,
-        duration: 170,
-        useNativeDriver: true,
-      }),
-    ]);
-
-    activeBoxAnimRef.current = anim;
-    anim.start(({ finished }) => {
-      if (finished && boxAnimSeqRef.current === seq) {
-        setBoxFeedback(null);
-      }
-    });
-  }, [lastFeedback, boxOpacity, boxScale, boxShakeX]);
+  }, [lastFeedback, triggerBoxFeedback]);
 
   // Rear camera only (front camera switch removed)
   const device = useCameraDevice('back');
@@ -218,6 +248,27 @@ export default function LiveScannerScreen() {
     setActiveCaptureId(null);
     router.setParams({ captureForId: undefined });
   }, [router]);
+
+  const handleSelectCourier = useCallback(
+    (courier: CourierCode) => {
+      setSelectedScannerCourier(courier);
+      setWrongCourierNotice(null);
+      setIgnoredNotice(null);
+      if (wrongTimerRef.current) {
+        clearTimeout(wrongTimerRef.current);
+        wrongTimerRef.current = null;
+      }
+      // Reset active frame lock so switching to the right courier scans a held parcel right away
+      activeFrameCodeRef.current = {
+        value: '',
+        listType: activeListTypeRef.current,
+        courier,
+        lastSeenAt: 0,
+      };
+      lastWrongRef.current = { key: '', at: 0 };
+    },
+    [setSelectedScannerCourier]
+  );
 
   const showIgnoredNotice = useCallback((message: string) => {
     const now = Date.now();
@@ -233,8 +284,51 @@ export default function LiveScannerScreen() {
     }, 2000);
   }, []);
 
+  const showWrongCourierAlert = useCallback(
+    (normalizedCode: string, detectedCourier: CourierCode, selectedCourier: CourierCode) => {
+      const now = Date.now();
+      const throttleKey = `${normalizedCode}::${selectedCourier}::${detectedCourier}`;
+      if (
+        lastWrongRef.current.key === throttleKey &&
+        now - lastWrongRef.current.at < WRONG_COURIER_THROTTLE_MS
+      ) {
+        lastWrongRef.current.at = now;
+        return;
+      }
+      lastWrongRef.current = { key: throttleKey, at: now };
+
+      setIgnoredNotice(null);
+      setWrongCourierNotice({
+        code: normalizedCode,
+        detectedCourier,
+        selectedCourier,
+      });
+      if (wrongTimerRef.current) {
+        clearTimeout(wrongTimerRef.current);
+      }
+      wrongTimerRef.current = setTimeout(() => {
+        setWrongCourierNotice(null);
+        wrongTimerRef.current = null;
+      }, 2600);
+
+      void playDuplicateAlert(duplicateSoundEnabledRef.current);
+      triggerBoxFeedback({
+        type: 'wrong_courier',
+        courier: detectedCourier,
+        isRefund: activeListTypeRef.current === 'refund',
+      });
+      useNotificationStore.getState().notify({
+        type: 'error',
+        title: `Wrong Courier · ${detectedCourier}`,
+        subtitle: `Selected: ${selectedCourier} · ${normalizedCode}`,
+        badge: 'WRONG',
+      });
+    },
+    [triggerBoxFeedback]
+  );
+
   const handleBarcodeDetected = useCallback(
-    async (normalizedValue: string, codeType?: string) => {
+    async (normalizedValue: string, codeType?: string, courier?: CourierCode) => {
       if (
         !normalizedValue ||
         isPausedRef.current ||
@@ -248,10 +342,16 @@ export default function LiveScannerScreen() {
       isProcessingRef.current = true;
       try {
         setIgnoredNotice(null);
+        setWrongCourierNotice(null);
+        if (wrongTimerRef.current) {
+          clearTimeout(wrongTimerRef.current);
+          wrongTimerRef.current = null;
+        }
         const detectedFormat = normalizeVisionCameraCodeType(codeType);
         await processScan({
           trackingNumber: normalizedValue,
           barcodeFormat: detectedFormat,
+          courierOverride: courier,
         });
       } finally {
         isProcessingRef.current = false;
@@ -261,7 +361,7 @@ export default function LiveScannerScreen() {
   );
 
   // Pass all Android ML Kit formats natively to avoid Barhopper's CODE_93 crash,
-  // then filter strictly to shipping waybill symbologies in JS.
+  // then run 4-pass manual courier validation with NO auto-sort.
   const codeScanner = useCodeScanner({
     codeTypes: MLKIT_SAFE_CODE_TYPES,
     onCodeScanned: (codes) => {
@@ -275,44 +375,81 @@ export default function LiveScannerScreen() {
         return;
       }
 
+      const selectedCourier = selectedCourierRef.current;
+      const now = Date.now();
+      const active = activeFrameCodeRef.current;
+
+      let exactMatch: { normalizedCode: string; type?: string } | null = null;
+      let wrongMatch: { normalizedCode: string; detectedCourier: CourierCode } | null = null;
+      let fallbackMatch: { normalizedCode: string; type?: string } | null = null;
       let firstReason: string | null = null;
+
       for (const code of codes) {
         if (!code?.value || !ALLOWED_WAYBILL_CODE_TYPES.has(code.type)) continue;
-        const result = validateAndDetectPhCourier(code.value, {
-          dropOffMode: dropOffModeRef.current,
-        });
-        if (result.valid && result.courier) {
-          const now = Date.now();
-          const active = activeFrameCodeRef.current;
-          // While the same barcode remains in view (or within 2.5s of last frame),
-          // refresh lastSeenAt silently so holding/focusing never spams duplicates.
-          if (
-            active.value === result.normalizedCode &&
-            active.listType === activeListTypeRef.current &&
-            now - active.lastSeenAt < SAME_CODE_REARM_MS
-          ) {
-            active.lastSeenAt = now;
-            return;
-          }
-
-          activeFrameCodeRef.current = {
-            value: result.normalizedCode,
-            listType: activeListTypeRef.current,
-            lastSeenAt: now,
-          };
-          void handleBarcodeDetected(result.normalizedCode, code.type);
-          return;
+        const result = validateScanForSelectedCourier(code.value, selectedCourier);
+        if (result.valid && !result.isFallbackCode) {
+          exactMatch = { normalizedCode: result.normalizedCode, type: code.type };
+          break;
         }
-        if (!firstReason && result.reason) {
+        if (result.mismatch && result.detectedCourier && !wrongMatch) {
+          wrongMatch = {
+            normalizedCode: result.normalizedCode,
+            detectedCourier: result.detectedCourier,
+          };
+        } else if (result.valid && result.isFallbackCode && !fallbackMatch) {
+          fallbackMatch = { normalizedCode: result.normalizedCode, type: code.type };
+        } else if (!firstReason && result.reason) {
           firstReason = result.reason;
         }
       }
 
+      const tryCommitScan = (candidate: { normalizedCode: string; type?: string }) => {
+        if (
+          active.value === candidate.normalizedCode &&
+          active.listType === activeListTypeRef.current &&
+          active.courier === selectedCourier &&
+          now - active.lastSeenAt < SAME_CODE_REARM_MS
+        ) {
+          active.lastSeenAt = now;
+          return;
+        }
+        activeFrameCodeRef.current = {
+          value: candidate.normalizedCode,
+          listType: activeListTypeRef.current,
+          courier: selectedCourier,
+          lastSeenAt: now,
+        };
+        void handleBarcodeDetected(candidate.normalizedCode, candidate.type, selectedCourier);
+      };
+
+      // Pass 1: Exact tracking match for the selected courier
+      if (exactMatch) {
+        tryCommitScan(exactMatch);
+        return;
+      }
+
+      // Pass 2: Wrong courier detected — NEVER auto-sort, warn user loudly
+      if (wrongMatch) {
+        showWrongCourierAlert(
+          wrongMatch.normalizedCode,
+          wrongMatch.detectedCourier,
+          selectedCourier
+        );
+        return;
+      }
+
+      // Pass 3: Destroyed main barcode fallback — save surviving non-link barcode under selected courier
+      if (fallbackMatch) {
+        tryCommitScan(fallbackMatch);
+        return;
+      }
+
+      // Pass 4: Links / invalid / sort codes
       if (firstReason) {
         showIgnoredNotice(
           firstReason === 'Links excluded'
             ? 'Ignored · Links excluded'
-            : 'Ignored · Not a PH courier format'
+            : 'Ignored · Not a valid barcode'
         );
       }
     },
@@ -376,6 +513,7 @@ export default function LiveScannerScreen() {
       activeFrameCodeRef.current = {
         value: target.trackingNumber,
         listType: activeListTypeRef.current,
+        courier: selectedCourierRef.current,
         lastSeenAt: Date.now(),
       };
       if (activeCaptureId) {
@@ -413,16 +551,30 @@ export default function LiveScannerScreen() {
   };
 
   const isRefundMode = activeListType === 'refund';
+  const activeBrand = COURIER_COLORS[selectedScannerCourier];
 
-  const reticleBorder = boxFeedback
+  const reticleBorderColor = boxFeedback
     ? boxFeedback.type === 'duplicate'
-      ? 'border-duplicate'
-      : 'border-emerald'
-    : ignoredNotice
-    ? 'border-warning'
+      ? '#EF4444'
+      : boxFeedback.type === 'wrong_courier'
+      ? '#F59E0B'
+      : '#10B981'
+    : wrongCourierNotice || ignoredNotice
+    ? '#F59E0B'
     : isRefundMode
-    ? 'border-duplicate'
-    : 'border-emerald';
+    ? '#EF4444'
+    : activeBrand.bg;
+
+  const badgeBgColor = isPaused
+    ? '#F59E0B'
+    : isRefundMode
+    ? '#EF4444'
+    : activeBrand.bg;
+  const badgeTextColor = isPaused
+    ? '#1C1917'
+    : isRefundMode
+    ? '#FFFFFF'
+    : activeBrand.text;
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-dark-surface">
@@ -460,21 +612,24 @@ export default function LiveScannerScreen() {
         <View className="absolute inset-0 bg-dark-surface/25" pointerEvents="none" />
       </View>
 
-      {/* Top HUD with Larger Readable Filter Chips */}
-      <View className="px-3 pt-2 pb-2 gap-1.5">
+      {/* Top HUD */}
+      <View className="px-3 pt-2 pb-1 gap-1.5">
         <View className="flex-row items-center justify-between gap-2">
           <View className="flex-row items-center gap-1.5 flex-wrap flex-1">
             <View
-              className={`flex-row items-center gap-1 px-3 py-1.5 rounded-full ${
-                isPaused ? 'bg-warning' : isRefundMode ? 'bg-duplicate' : 'bg-emerald'
-              }`}
+              style={{ backgroundColor: badgeBgColor }}
+              className="flex-row items-center gap-1 px-3 py-1.5 rounded-full"
             >
               <Text
-                className={`font-medium text-[13px] leading-[16px] ${
-                  isRefundMode && !isPaused ? 'text-white' : 'text-on-emerald'
-                }`}
+                allowFontScaling={false}
+                style={{ color: badgeTextColor }}
+                className="font-medium text-[13px] leading-[16px]"
               >
-                {isPaused ? 'PAUSED' : isRefundMode ? 'REFUND' : 'AUTO'} · {activeVerifiedCount}
+                {isPaused
+                  ? `PAUSED · ${activeVerifiedCount}`
+                  : isRefundMode
+                  ? `REFUND · ${activeVerifiedCount}`
+                  : `${selectedScannerCourier} · ${activeVerifiedCount}`}
               </Text>
             </View>
 
@@ -493,23 +648,6 @@ export default function LiveScannerScreen() {
                 }`}
               >
                 Refund/Cancel
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={toggleDropOffMode}
-              className={`flex-row items-center gap-1 px-3 py-1.5 rounded-full border ${
-                dropOffMode
-                  ? 'bg-emerald border-emerald'
-                  : 'bg-dark-surface/80 border-dark-outline'
-              }`}
-            >
-              <Text
-                className={`font-medium text-[13px] leading-[16px] ${
-                  dropOffMode ? 'text-on-emerald' : 'text-dark-on-surface'
-                }`}
-              >
-                Drop Off
               </Text>
             </Pressable>
           </View>
@@ -552,11 +690,12 @@ export default function LiveScannerScreen() {
         ) : null}
       </View>
 
-      {/* Center Reticle with Animated Success Check / Duplicate X Inside the Box */}
-      <View className="flex-1 items-center justify-center px-6 gap-4">
+      {/* Non-overlapping Center Stack: Reticle -> 3-Item Courier Wheel -> Feedback Banner */}
+      <View className="flex-1 items-center justify-center px-4 gap-2.5">
         <Pressable
           onPress={handleTapFocus}
-          className={`w-full max-w-[290px] aspect-[4/3] rounded-xl border-[3px] ${reticleBorder} bg-transparent items-center justify-center overflow-hidden relative`}
+          style={{ borderColor: reticleBorderColor }}
+          className="w-full max-w-[265px] aspect-[4/3] rounded-xl border-[3px] bg-transparent items-center justify-center overflow-hidden relative"
         >
           {isCapturingPhoto ? (
             <ActivityIndicator color="#10B981" size="small" />
@@ -573,6 +712,8 @@ export default function LiveScannerScreen() {
                 backgroundColor:
                   boxFeedback.type === 'duplicate'
                     ? 'rgba(239, 68, 68, 0.24)'
+                    : boxFeedback.type === 'wrong_courier'
+                    ? 'rgba(245, 158, 11, 0.26)'
                     : 'rgba(16, 185, 129, 0.20)',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -582,20 +723,30 @@ export default function LiveScannerScreen() {
             >
               <Animated.View
                 style={{
-                  width: 72,
-                  height: 72,
-                  borderRadius: 36,
+                  width: 68,
+                  height: 68,
+                  borderRadius: 34,
                   backgroundColor:
-                    boxFeedback.type === 'duplicate' ? '#EF4444' : '#10B981',
+                    boxFeedback.type === 'duplicate'
+                      ? '#EF4444'
+                      : boxFeedback.type === 'wrong_courier'
+                      ? '#F59E0B'
+                      : '#10B981',
                   alignItems: 'center',
                   justifyContent: 'center',
                   transform: [{ scale: boxScale }, { translateX: boxShakeX }],
                 }}
               >
                 <MaterialIcons
-                  name={boxFeedback.type === 'duplicate' ? 'close' : 'check'}
-                  size={44}
-                  color={boxFeedback.type === 'duplicate' ? '#FFFFFF' : '#002113'}
+                  name={
+                    boxFeedback.type === 'duplicate'
+                      ? 'close'
+                      : boxFeedback.type === 'wrong_courier'
+                      ? 'swap-horiz'
+                      : 'check'
+                  }
+                  size={40}
+                  color={boxFeedback.type === 'duplicate' ? '#FFFFFF' : '#1C1917'}
                 />
               </Animated.View>
 
@@ -605,14 +756,19 @@ export default function LiveScannerScreen() {
                   paddingVertical: 5,
                   borderRadius: 999,
                   backgroundColor:
-                    boxFeedback.type === 'duplicate' ? '#EF4444' : '#10B981',
+                    boxFeedback.type === 'duplicate'
+                      ? '#EF4444'
+                      : boxFeedback.type === 'wrong_courier'
+                      ? '#F59E0B'
+                      : '#10B981',
                 }}
               >
                 <Text
                   numberOfLines={1}
-                  className={`font-bold text-xs tracking-wide ${
-                    boxFeedback.type === 'duplicate' ? 'text-white' : 'text-on-emerald'
-                  }`}
+                  style={{
+                    color: boxFeedback.type === 'duplicate' ? '#FFFFFF' : '#002113',
+                  }}
+                  className="font-bold text-xs tracking-wide"
                 >
                   {boxFeedback.type === 'duplicate'
                     ? boxFeedback.duplicateSourceList &&
@@ -622,15 +778,19 @@ export default function LiveScannerScreen() {
                         ? 'DUPLICATE · IN REFUND'
                         : 'DUPLICATE · IN SCANS'
                       : 'DUPLICATE · SKIPPED'
+                    : boxFeedback.type === 'wrong_courier'
+                    ? `WRONG · ${boxFeedback.courier}`
                     : `${boxFeedback.isRefund ? 'REFUND SAVED' : 'SAVED'} · ${boxFeedback.courier}`}
                 </Text>
               </View>
             </Animated.View>
           ) : (
             <View
-              className={`w-10 h-0.5 rounded-full ${
-                isRefundMode ? 'bg-duplicate/70' : 'bg-emerald/60'
-              }`}
+              style={{
+                backgroundColor: isRefundMode ? 'rgba(239,68,68,0.75)' : activeBrand.bg,
+                opacity: 0.7,
+              }}
+              className="w-10 h-0.5 rounded-full"
             />
           )}
 
@@ -639,7 +799,7 @@ export default function LiveScannerScreen() {
               pointerEvents="none"
               style={{
                 position: 'absolute',
-                bottom: 10,
+                bottom: 8,
                 left: 10,
                 right: 10,
                 alignItems: 'center',
@@ -647,11 +807,9 @@ export default function LiveScannerScreen() {
             >
               <View
                 style={{
-                  backgroundColor: 'rgba(11, 15, 20, 0.78)',
+                  backgroundColor: 'rgba(11, 15, 20, 0.80)',
                   borderWidth: 1,
-                  borderColor: isRefundMode
-                    ? 'rgba(239, 68, 68, 0.75)'
-                    : 'rgba(16, 185, 129, 0.75)',
+                  borderColor: isRefundMode ? 'rgba(239, 68, 68, 0.75)' : activeBrand.bg,
                 }}
                 className="flex-row items-center gap-1.5 rounded-full px-3 py-1"
               >
@@ -660,7 +818,7 @@ export default function LiveScannerScreen() {
                     width: 6,
                     height: 6,
                     borderRadius: 3,
-                    backgroundColor: isRefundMode ? '#EF4444' : '#10B981',
+                    backgroundColor: isRefundMode ? '#EF4444' : activeBrand.bg,
                   }}
                 />
                 <Text allowFontScaling={false} className="font-mono text-xs text-dark-on-surface">
@@ -673,7 +831,34 @@ export default function LiveScannerScreen() {
           ) : null}
         </Pressable>
 
-        {ignoredNotice ? (
+        {/* Game-Style 3-Item Animated Courier Wheel Picker (never overlaps scan ID) */}
+        <CourierWheelPicker
+          selectedCourier={selectedScannerCourier}
+          onSelect={handleSelectCourier}
+        />
+
+        {/* Feedback Banner Slot cleanly below the wheel */}
+        {wrongCourierNotice ? (
+          <View className="w-full max-w-[330px] rounded-xl px-3.5 py-2.5 bg-warning flex-row items-center justify-between gap-2">
+            <View className="flex-row items-center gap-2 flex-1 min-w-0">
+              <MaterialIcons name="swap-horiz" size={20} color="#1C1917" />
+              <View className="flex-1 min-w-0">
+                <Text className="font-bold text-xs text-on-warning" numberOfLines={1}>
+                  Belongs to {wrongCourierNotice.detectedCourier}
+                </Text>
+                <Text className="font-mono text-[11px] text-on-warning" numberOfLines={1}>
+                  Selected: {wrongCourierNotice.selectedCourier} · {wrongCourierNotice.code}
+                </Text>
+              </View>
+            </View>
+            <Pressable
+              onPress={() => handleSelectCourier(wrongCourierNotice.detectedCourier)}
+              className="px-2.5 py-1 rounded-full bg-dark-surface/90 active:opacity-80"
+            >
+              <Text className="font-medium text-[11px] text-dark-on-surface">Switch</Text>
+            </Pressable>
+          </View>
+        ) : ignoredNotice ? (
           <View className="px-3.5 py-2 rounded-full bg-dark-surface/90 border border-warning flex-row items-center gap-1.5">
             <MaterialIcons name="block" size={15} color="#F59E0B" />
             <Text className="font-medium text-xs text-dark-on-surface">{ignoredNotice}</Text>

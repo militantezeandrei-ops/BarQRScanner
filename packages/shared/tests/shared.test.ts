@@ -16,6 +16,7 @@ import {
   mapParcelsToCsvRows,
   sanitizeFilenameSegment,
   validateAndDetectPhCourier,
+  validateScanForSelectedCourier,
   type ParcelRecord,
 } from '../src';
 
@@ -163,6 +164,73 @@ describe('validateAndDetectPhCourier', () => {
     const phone = validateAndDetectPhCourier('09171234567', { dropOffMode: true });
     assert.equal(phone.valid, false);
     assert.equal(phone.courier, null);
+  });
+});
+
+describe('validateScanForSelectedCourier', () => {
+  it('accepts exact matching PH courier codes without fallback flag', () => {
+    const spx = validateScanForSelectedCourier('SPEPH061234567890', 'SPX/Shopee');
+    assert.equal(spx.valid, true);
+    assert.equal(spx.courier, 'SPX/Shopee');
+    assert.equal(spx.detectedCourier, 'SPX/Shopee');
+    assert.equal(spx.mismatch, false);
+    assert.equal(spx.isFallbackCode, false);
+
+    const lexLp = validateScanForSelectedCourier('LP00123456789012', 'LEX/Lazada');
+    assert.equal(lexLp.valid, true);
+    assert.equal(lexLp.courier, 'LEX/Lazada');
+    assert.equal(lexLp.isFallbackCode, false);
+  });
+
+  it('rejects codes belonging to a different courier without auto-sorting', () => {
+    const wrong = validateScanForSelectedCourier('SPEPH061234567890', 'LEX/Lazada');
+    assert.equal(wrong.valid, false);
+    assert.equal(wrong.courier, null);
+    assert.equal(wrong.detectedCourier, 'SPX/Shopee');
+    assert.equal(wrong.mismatch, true);
+    assert.equal(wrong.isFallbackCode, false);
+    assert.equal(wrong.reason, 'Belongs to SPX/Shopee');
+
+    const jtOnFlash = validateScanForSelectedCourier('781234567890', 'Flash Express');
+    assert.equal(jtOnFlash.valid, false);
+    assert.equal(jtOnFlash.mismatch, true);
+    assert.equal(jtOnFlash.detectedCourier, 'J&T Express');
+  });
+
+  it('accepts surviving non-link barcodes under selected courier when main barcode is destroyed', () => {
+    const shopeeOrderId = validateScanForSelectedCourier('2612204PNYXKJB', 'SPX/Shopee');
+    assert.equal(shopeeOrderId.valid, true);
+    assert.equal(shopeeOrderId.courier, 'SPX/Shopee');
+    assert.equal(shopeeOrderId.isFallbackCode, true);
+    assert.equal(shopeeOrderId.mismatch, false);
+
+    const lazadaOrderNo = validateScanForSelectedCourier('449882076456992', 'LEX/Lazada');
+    assert.equal(lazadaOrderNo.valid, true);
+    assert.equal(lazadaOrderNo.courier, 'LEX/Lazada');
+    assert.equal(lazadaOrderNo.isFallbackCode, true);
+
+    const tiktokOrderId = validateScanForSelectedCourier('577234567890123456', 'J&T Express');
+    assert.equal(tiktokOrderId.valid, true);
+    assert.equal(tiktokOrderId.courier, 'J&T Express');
+    assert.equal(tiktokOrderId.isFallbackCode, true);
+  });
+
+  it('still excludes URLs, phone numbers, short sort codes, and pure-letter text', () => {
+    const rejected = [
+      'https://shopee.ph/order/123456',
+      'www.lazada.com.ph',
+      '09171234567',
+      '639171234567',
+      'H-PNC-A5',
+      'MNL-01-A',
+      'ABCDEFGH',
+      'SHORT12',
+    ];
+    for (const value of rejected) {
+      const result = validateScanForSelectedCourier(value, 'LEX/Lazada');
+      assert.equal(result.valid, false, `Expected "${value}" to be rejected`);
+      assert.equal(result.courier, null);
+    }
   });
 });
 
