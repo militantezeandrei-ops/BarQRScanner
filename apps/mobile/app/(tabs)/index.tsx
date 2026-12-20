@@ -302,7 +302,22 @@ export default function ScansTableScreen() {
     };
   }, []);
 
+  const prevListTypeRef = useRef(activeListType);
+  const isSwitchingList = prevListTypeRef.current !== activeListType;
+  const effectiveCourier: CourierCode | 'ALL' = isSwitchingList ? 'ALL' : selectedCourier;
+  const effectiveDate = isSwitchingList ? 'ALL' : selectedDate;
+  const effectiveSearch = isSwitchingList ? '' : deferredSearch;
+  const hasActiveFilter =
+    effectiveCourier !== 'ALL' || effectiveDate !== 'ALL' || effectiveSearch.trim().length > 0;
+
   useEffect(() => {
+    if (prevListTypeRef.current !== activeListType) {
+      prevListTypeRef.current = activeListType;
+      setSelectedCourier('ALL');
+      setSelectedDate('ALL');
+      setSearch('');
+      setSearchOpen(false);
+    }
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [activeListType]);
 
@@ -336,19 +351,21 @@ export default function ScansTableScreen() {
   const isRefundList = activeListType === 'refund';
 
   // Single linear pass for courier counts, filtered list, expandable date headers, and layouts
-  const { courierCounts, filteredParcels, flatItems, itemLayouts } = useMemo(() => {
+  const { dateScopedTotal, courierCounts, filteredParcels, flatItems, itemLayouts } = useMemo(() => {
     const counts = new Map<CourierCode, number>();
     const filtered: ParcelRecord[] = [];
     const groups = new Map<string, ParcelRecord[]>();
-    const q = deferredSearch.trim().toLowerCase();
+    const q = effectiveSearch.trim().toLowerCase();
+    let scopedTotal = 0;
 
     for (const p of listParcels) {
       const meta = getParcelDisplayMeta(p);
-      if (selectedDate !== 'ALL' && meta.dateKey !== selectedDate) continue;
+      if (effectiveDate !== 'ALL' && meta.dateKey !== effectiveDate) continue;
 
+      scopedTotal += 1;
       counts.set(p.courier, (counts.get(p.courier) ?? 0) + 1);
 
-      if (selectedCourier !== 'ALL' && p.courier !== selectedCourier) continue;
+      if (effectiveCourier !== 'ALL' && p.courier !== effectiveCourier) continue;
       if (q && !meta.trackingLower.includes(q) && !meta.courierLower.includes(q)) continue;
 
       filtered.push(p);
@@ -362,7 +379,7 @@ export default function ScansTableScreen() {
 
     const items: TableListItem[] = [];
     const layouts: ItemLayoutEntry[] = [];
-    const forceExpand = q.length > 0 || selectedDate !== 'ALL';
+    const forceExpand = q.length > 0 || effectiveDate !== 'ALL';
     let offset = 0;
     let dateIndex = 0;
 
@@ -408,6 +425,7 @@ export default function ScansTableScreen() {
     }
 
     return {
+      dateScopedTotal: scopedTotal,
       courierCounts: counts,
       filteredParcels: filtered,
       flatItems: items,
@@ -415,9 +433,9 @@ export default function ScansTableScreen() {
     };
   }, [
     listParcels,
-    selectedDate,
-    selectedCourier,
-    deferredSearch,
+    effectiveDate,
+    effectiveCourier,
+    effectiveSearch,
     activeListType,
     isRefundList,
     expandedDates,
@@ -477,7 +495,7 @@ export default function ScansTableScreen() {
   }, []);
 
   const handleCopyCourierList = useCallback(async () => {
-    if (selectedCourier === 'ALL' || filteredParcels.length === 0) return;
+    if (effectiveCourier === 'ALL' || filteredParcels.length === 0) return;
     const text = filteredParcels.map((p) => p.trackingNumber).join('\n');
     await Clipboard.setStringAsync(text);
     setJustCopied(true);
@@ -489,10 +507,17 @@ export default function ScansTableScreen() {
     useNotificationStore.getState().notify({
       type: 'info',
       title: `Copied ${filteredParcels.length} code${filteredParcels.length === 1 ? '' : 's'}`,
-      subtitle: `${selectedCourier}${activeListType === 'refund' ? ' · Refund/Cancel' : ''}`,
+      subtitle: `${effectiveCourier}${activeListType === 'refund' ? ' · Refund/Cancel' : ''}`,
       badge: 'COPY',
     });
-  }, [selectedCourier, filteredParcels, activeListType]);
+  }, [effectiveCourier, filteredParcels, activeListType]);
+
+  const handleResetFilters = useCallback(() => {
+    setSelectedCourier('ALL');
+    setSelectedDate('ALL');
+    setSearch('');
+    setSearchOpen(false);
+  }, []);
 
   const handleToggleSearch = () => {
     if (searchOpen || search.length > 0) {
@@ -534,7 +559,10 @@ export default function ScansTableScreen() {
 
   const showPendingDot = isSupabaseConfigured && pendingCount > 0;
   const selectedCourierBrand =
-    selectedCourier !== 'ALL' ? COURIER_COLORS[selectedCourier] : null;
+    effectiveCourier !== 'ALL' ? COURIER_COLORS[effectiveCourier] : null;
+  const headerCountLabel = hasActiveFilter
+    ? `${filteredParcels.length}/${listParcels.length}`
+    : String(listParcels.length);
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-light-surface">
@@ -554,27 +582,30 @@ export default function ScansTableScreen() {
               {isRefundList ? 'Refund/Cancel' : 'Scans'}
             </Text>
             <View
-              className={`px-2 py-0.5 rounded-full shrink-0 ${
-                isRefundList ? 'bg-duplicate' : 'bg-emerald-tint'
-              }`}
+              style={[
+                styles.headerCountBadge,
+                isRefundList ? styles.headerCountBadgeRefund : styles.headerCountBadgeNormal,
+              ]}
             >
               <Text
-                className={`font-mono text-xs ${
-                  isRefundList ? 'text-white' : 'text-on-emerald-tint'
-                }`}
+                allowFontScaling={false}
+                style={[
+                  styles.headerCountText,
+                  isRefundList ? styles.headerCountTextRefund : styles.headerCountTextNormal,
+                ]}
               >
-                {filteredParcels.length}
+                {headerCountLabel}
               </Text>
             </View>
           </View>
 
           {/* Right Actions: Per-Courier Copy (NEVER on All), Search, Settings, CSV */}
           <View className="flex-row items-center gap-1.5 shrink-0">
-            {selectedCourier !== 'ALL' && selectedCourierBrand ? (
+            {effectiveCourier !== 'ALL' && selectedCourierBrand ? (
               <Pressable
                 onPress={() => void handleCopyCourierList()}
                 disabled={filteredParcels.length === 0}
-                accessibilityLabel={`Copy ${selectedCourier} tracking codes`}
+                accessibilityLabel={`Copy ${effectiveCourier} tracking codes`}
                 style={
                   filteredParcels.length === 0
                     ? { backgroundColor: '#E2E8F0' }
@@ -674,21 +705,21 @@ export default function ScansTableScreen() {
               <Pressable
                 onPress={() => setSelectedDate('ALL')}
                 className={`px-3 py-1.5 rounded-full ${
-                  selectedDate === 'ALL'
+                  effectiveDate === 'ALL'
                     ? 'bg-emerald'
                     : 'bg-light-surface-container-low border border-light-outline-variant'
                 }`}
               >
                 <Text
                   className={`font-medium text-[13px] leading-[16px] ${
-                    selectedDate === 'ALL' ? 'text-on-emerald' : 'text-light-on-surface'
+                    effectiveDate === 'ALL' ? 'text-on-emerald' : 'text-light-on-surface'
                   }`}
                 >
                   All dates
                 </Text>
               </Pressable>
               {availableDates.map((dateKey) => {
-                const active = selectedDate === dateKey;
+                const active = effectiveDate === dateKey;
                 return (
                   <Pressable
                     key={dateKey}
@@ -717,7 +748,7 @@ export default function ScansTableScreen() {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
           <View className="flex-row items-center gap-1.5 px-1">
             {FILTER_COURIERS.map((courier) => {
-              const active = selectedCourier === courier;
+              const active = effectiveCourier === courier;
               if (courier === 'ALL') {
                 return (
                   <Pressable
@@ -734,7 +765,7 @@ export default function ScansTableScreen() {
                       style={{ color: active ? '#FFFFFF' : '#0F172A' }}
                       className="font-medium text-[13px] leading-[16px]"
                     >
-                      All
+                      {dateScopedTotal > 0 ? `All ${dateScopedTotal}` : 'All'}
                     </Text>
                   </Pressable>
                 );
@@ -811,43 +842,63 @@ export default function ScansTableScreen() {
           flatItems.length === 0 ? styles.emptyContainer : styles.listContent
         }
         ListEmptyComponent={
-          <View className="flex-1 items-center justify-center px-6 py-14 gap-3">
-            <View
-              className={`w-12 h-12 rounded-full items-center justify-center border ${
-                isRefundList
-                  ? 'bg-duplicate-tint border-duplicate/30'
-                  : 'bg-light-surface-container-low border-light-outline-variant'
-              }`}
-            >
-              <MaterialIcons
-                name={isRefundList ? 'assignment-return' : 'qr-code-scanner'}
-                size={24}
-                color={isRefundList ? '#DC2626' : '#64748B'}
-              />
+          listParcels.length > 0 && hasActiveFilter ? (
+            <View className="flex-1 items-center justify-center px-6 py-14 gap-3">
+              <View className="w-12 h-12 rounded-full items-center justify-center border bg-light-surface-container-low border-light-outline-variant">
+                <MaterialIcons name="filter-list-off" size={24} color="#64748B" />
+              </View>
+              <Text className="font-medium text-sm text-light-on-surface">
+                No matching scans
+              </Text>
+              <Pressable
+                onPress={handleResetFilters}
+                className="flex-row items-center gap-1.5 px-4 py-2 rounded-full bg-light-secondary active:opacity-90"
+              >
+                <MaterialIcons name="refresh" size={16} color="#FFFFFF" />
+                <Text className="font-medium text-xs text-light-on-secondary">
+                  Reset filters
+                </Text>
+              </Pressable>
             </View>
-            <Text className="font-medium text-sm text-light-on-surface">
-              {isRefundList ? 'No refund/cancel scans yet' : 'No scans yet'}
-            </Text>
-            <Pressable
-              onPress={() => router.push('/(tabs)/scanner')}
-              className={`flex-row items-center gap-1.5 px-4 py-2 rounded-full active:opacity-90 ${
-                isRefundList ? 'bg-duplicate' : 'bg-emerald'
-              }`}
-            >
-              <MaterialIcons
-                name="qr-code-scanner"
-                size={16}
-                color={isRefundList ? '#FFFFFF' : '#002113'}
-              />
-              <Text
-                className={`font-medium text-xs ${
-                  isRefundList ? 'text-white' : 'text-on-emerald'
+          ) : (
+            <View className="flex-1 items-center justify-center px-6 py-14 gap-3">
+              <View
+                className={`w-12 h-12 rounded-full items-center justify-center border ${
+                  isRefundList
+                    ? 'bg-duplicate-tint border-duplicate/30'
+                    : 'bg-light-surface-container-low border-light-outline-variant'
                 }`}
               >
-                Open Scanner
+                <MaterialIcons
+                  name={isRefundList ? 'assignment-return' : 'qr-code-scanner'}
+                  size={24}
+                  color={isRefundList ? '#DC2626' : '#64748B'}
+                />
+              </View>
+              <Text className="font-medium text-sm text-light-on-surface">
+                {isRefundList ? 'No refund/cancel scans yet' : 'No scans yet'}
               </Text>
-            </Pressable>
-          </View>
+              <Pressable
+                onPress={() => router.push('/(tabs)/scanner')}
+                className={`flex-row items-center gap-1.5 px-4 py-2 rounded-full active:opacity-90 ${
+                  isRefundList ? 'bg-duplicate' : 'bg-emerald'
+                }`}
+              >
+                <MaterialIcons
+                  name="qr-code-scanner"
+                  size={16}
+                  color={isRefundList ? '#FFFFFF' : '#002113'}
+                />
+                <Text
+                  className={`font-medium text-xs ${
+                    isRefundList ? 'text-white' : 'text-on-emerald'
+                  }`}
+                >
+                  Open Scanner
+                </Text>
+              </Pressable>
+            </View>
+          )
         }
       />
     </SafeAreaView>
@@ -855,6 +906,29 @@ export default function ScansTableScreen() {
 }
 
 const styles = StyleSheet.create({
+  headerCountBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    flexShrink: 0,
+  },
+  headerCountBadgeNormal: {
+    backgroundColor: '#ECFDF5',
+  },
+  headerCountBadgeRefund: {
+    backgroundColor: '#EF4444',
+  },
+  headerCountText: {
+    fontFamily: 'JetBrainsMono_500Medium',
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  headerCountTextNormal: {
+    color: '#065F46',
+  },
+  headerCountTextRefund: {
+    color: '#FFFFFF',
+  },
   pendingDot: {
     position: 'absolute',
     top: 4,

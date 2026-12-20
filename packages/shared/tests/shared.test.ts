@@ -6,6 +6,8 @@ import {
   COURIERS,
   CSV_COLUMNS,
   detectCourierFromTracking,
+  evaluateCodeInReticle,
+  evaluateScanConsensus,
   formatBytes,
   formatDateFolder,
   formatDateHeading,
@@ -13,6 +15,7 @@ import {
   formatTimeHms,
   generateParcelsCsv,
   groupParcelsByDate,
+  isFallbackSymbologyAllowed,
   mapParcelsToCsvRows,
   sanitizeFilenameSegment,
   validateAndDetectPhCourier,
@@ -432,3 +435,251 @@ describe('CSV export helpers', () => {
     assert.equal(lines[2], `SPEPH061234567890,SPX/Shopee,normal,CODE-128,${date1},${time1},verified`);
   });
 });
+
+describe('evaluateScanConsensus', () => {
+  it('requires 2 consecutive frames for checksummed exact matches', () => {
+    const first = evaluateScanConsensus(null, {
+      kind: 'exact',
+      normalizedCode: 'PH262136923176L',
+      codeType: 'code-128',
+      now: 1000,
+    });
+    assert.equal(first.confirmed, false);
+    assert.equal(first.count, 1);
+
+    const second = evaluateScanConsensus(first.nextState, {
+      kind: 'exact',
+      normalizedCode: 'PH262136923176L',
+      codeType: 'code-128',
+      now: 1050,
+    });
+    assert.equal(second.confirmed, true);
+    assert.equal(second.count, 2);
+  });
+
+  it('suppresses single-frame hallucination 2136813176L and confirms real PH262136923176L', () => {
+    const hallucination = evaluateScanConsensus(null, {
+      kind: 'fallback',
+      normalizedCode: '2136813176L',
+      codeType: 'code-128',
+      now: 1000,
+    });
+    assert.equal(hallucination.confirmed, false);
+
+    const real1 = evaluateScanConsensus(hallucination.nextState, {
+      kind: 'exact',
+      normalizedCode: 'PH262136923176L',
+      codeType: 'code-128',
+      now: 1060,
+    });
+    assert.equal(real1.confirmed, false);
+    assert.equal(real1.count, 1);
+
+    const real2 = evaluateScanConsensus(real1.nextState, {
+      kind: 'exact',
+      normalizedCode: 'PH262136923176L',
+      codeType: 'code-128',
+      now: 1110,
+    });
+    assert.equal(real2.confirmed, true);
+    assert.equal(real2.count, 2);
+  });
+
+  it('blocks code-39 from fallback and requires 4 frames spanning >=150ms for exact code-39', () => {
+    assert.equal(isFallbackSymbologyAllowed('code-39'), false);
+    assert.equal(isFallbackSymbologyAllowed('unknown'), false);
+    assert.equal(isFallbackSymbologyAllowed('code-128'), true);
+    assert.equal(isFallbackSymbologyAllowed('qr'), true);
+
+    const fallbackBlocked = evaluateScanConsensus(null, {
+      kind: 'fallback',
+      normalizedCode: '2612204PNYXKJB',
+      codeType: 'code-39',
+      now: 1000,
+    });
+    assert.equal(fallbackBlocked.confirmed, false);
+    assert.equal(fallbackBlocked.nextState, null);
+
+    let state = evaluateScanConsensus(null, {
+      kind: 'exact',
+      normalizedCode: 'PH262136923176L',
+      codeType: 'code-39',
+      now: 1000,
+    });
+    assert.equal(state.confirmed, false);
+    state = evaluateScanConsensus(state.nextState, {
+      kind: 'exact',
+      normalizedCode: 'PH262136923176L',
+      codeType: 'code-39',
+      now: 1040,
+    });
+    state = evaluateScanConsensus(state.nextState, {
+      kind: 'exact',
+      normalizedCode: 'PH262136923176L',
+      codeType: 'code-39',
+      now: 1080,
+    });
+    // 4th frame arrives too quickly (<150ms span)
+    state = evaluateScanConsensus(state.nextState, {
+      kind: 'exact',
+      normalizedCode: 'PH262136923176L',
+      codeType: 'code-39',
+      now: 1120,
+    });
+    assert.equal(state.confirmed, false);
+
+    // 5th frame meets >=4 frames and >=150ms span
+    state = evaluateScanConsensus(state.nextState, {
+      kind: 'exact',
+      normalizedCode: 'PH262136923176L',
+      codeType: 'code-39',
+      now: 1160,
+    });
+    assert.equal(state.confirmed, true);
+  });
+
+  it('requires 4 frames spanning >=180ms for checksummed fallback codes', () => {
+    let state = evaluateScanConsensus(null, {
+      kind: 'fallback',
+      normalizedCode: '2612204PNYXKJB',
+      codeType: 'code-128',
+      now: 2000,
+    });
+    state = evaluateScanConsensus(state.nextState, {
+      kind: 'fallback',
+      normalizedCode: '2612204PNYXKJB',
+      codeType: 'code-128',
+      now: 2050,
+    });
+    state = evaluateScanConsensus(state.nextState, {
+      kind: 'fallback',
+      normalizedCode: '2612204PNYXKJB',
+      codeType: 'code-128',
+      now: 2100,
+    });
+    assert.equal(state.confirmed, false);
+
+    // 4th frame before 180ms span
+    state = evaluateScanConsensus(state.nextState, {
+      kind: 'fallback',
+      normalizedCode: '2612204PNYXKJB',
+      codeType: 'code-128',
+      now: 2150,
+    });
+    assert.equal(state.confirmed, false);
+
+    // Meets >=4 frames and >=180ms span
+    state = evaluateScanConsensus(state.nextState, {
+      kind: 'fallback',
+      normalizedCode: '2612204PNYXKJB',
+      codeType: 'code-128',
+      now: 2190,
+    });
+    assert.equal(state.confirmed, true);
+  });
+
+  it('requires 2 consecutive frames for wrong_courier warnings and resets after stale gaps', () => {
+    const w1 = evaluateScanConsensus(null, {
+      kind: 'wrong_courier',
+      normalizedCode: 'SPEPH061234567890',
+      codeType: 'code-128',
+      now: 3000,
+    });
+    assert.equal(w1.confirmed, false);
+
+    // Stale gap (>650ms) resets counter back to 1
+    const wStale = evaluateScanConsensus(w1.nextState, {
+      kind: 'wrong_courier',
+      normalizedCode: 'SPEPH061234567890',
+      codeType: 'code-128',
+      now: 3700,
+    });
+    assert.equal(wStale.confirmed, false);
+    assert.equal(wStale.count, 1);
+
+    const w2 = evaluateScanConsensus(wStale.nextState, {
+      kind: 'wrong_courier',
+      normalizedCode: 'SPEPH061234567890',
+      codeType: 'code-128',
+      now: 3760,
+    });
+    assert.equal(w2.confirmed, true);
+  });
+});
+
+describe('evaluateCodeInReticle', () => {
+  it('accepts centered barcode and rejects top/bottom edge barcodes on Android portrait', () => {
+    const previewSize = { width: 393, height: 852 };
+    const scannerFrame = { width: 640, height: 480 }; // raw landscape buffer
+    const reticleRect = { x: 64, y: 260, width: 265, height: 199 };
+
+    // Upright coords (480x640): center (240, 290) maps near screen center inside reticle
+    const centered = evaluateCodeInReticle({
+      codeFrame: { x: 180, y: 270, width: 120, height: 40 },
+      scannerFrame,
+      previewSize,
+      reticleRect,
+      isAndroid: true,
+      marginPx: 36,
+    });
+    assert.equal(centered.bypassed, false);
+    assert.equal(centered.inside, true);
+
+    // Near top edge (y=20..60) -> outside reticle
+    const topEdge = evaluateCodeInReticle({
+      codeFrame: { x: 180, y: 20, width: 120, height: 40 },
+      scannerFrame,
+      previewSize,
+      reticleRect,
+      isAndroid: true,
+      marginPx: 36,
+    });
+    assert.equal(topEdge.bypassed, false);
+    assert.equal(topEdge.inside, false);
+
+    // Near bottom edge (y=580..620) -> outside reticle
+    const bottomEdge = evaluateCodeInReticle({
+      codeFrame: { x: 180, y: 580, width: 120, height: 40 },
+      scannerFrame,
+      previewSize,
+      reticleRect,
+      isAndroid: true,
+      marginPx: 36,
+    });
+    assert.equal(bottomEdge.bypassed, false);
+    assert.equal(bottomEdge.inside, false);
+  });
+
+  it('fails open when codeFrame, reticleRect, or coordinates are missing/out-of-range', () => {
+    const missingFrame = evaluateCodeInReticle({
+      codeFrame: null,
+      scannerFrame: { width: 640, height: 480 },
+      previewSize: { width: 393, height: 852 },
+      reticleRect: { x: 64, y: 260, width: 265, height: 199 },
+      isAndroid: true,
+    });
+    assert.equal(missingFrame.inside, true);
+    assert.equal(missingFrame.bypassed, true);
+
+    const missingReticle = evaluateCodeInReticle({
+      codeFrame: { x: 10, y: 10, width: 80, height: 30 },
+      scannerFrame: { width: 640, height: 480 },
+      previewSize: { width: 393, height: 852 },
+      reticleRect: null,
+      isAndroid: true,
+    });
+    assert.equal(missingReticle.inside, true);
+    assert.equal(missingReticle.bypassed, true);
+
+    const outOfRange = evaluateCodeInReticle({
+      codeFrame: { x: 900, y: 1000, width: 100, height: 40 },
+      scannerFrame: { width: 640, height: 480 },
+      previewSize: { width: 393, height: 852 },
+      reticleRect: { x: 64, y: 260, width: 265, height: 199 },
+      isAndroid: true,
+    });
+    assert.equal(outOfRange.inside, true);
+    assert.equal(outOfRange.bypassed, true);
+  });
+});
+

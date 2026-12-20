@@ -61,6 +61,16 @@ interface ParcelCounts {
   refundCount: number;
   verifiedNormalCount: number;
   verifiedRefundCount: number;
+  normalCourierCounts: Record<CourierCode, number>;
+  refundCourierCounts: Record<CourierCode, number>;
+}
+
+function createEmptyCourierCounts(): Record<CourierCode, number> {
+  const counts = {} as Record<CourierCode, number>;
+  for (const courier of COURIERS) {
+    counts[courier] = 0;
+  }
+  return counts;
 }
 
 // O(1) module-level indexes shared across Scans and Refund/Cancel tables
@@ -89,6 +99,8 @@ function rebuildIndexes(parcels: ParcelRecord[]): ParcelCounts {
   let refundCount = 0;
   let verifiedNormalCount = 0;
   let verifiedRefundCount = 0;
+  const normalCourierCounts = createEmptyCourierCounts();
+  const refundCourierCounts = createEmptyCourierCounts();
 
   for (const parcel of parcels) {
     parcelByIdIndex.set(parcel.id, parcel);
@@ -102,8 +114,10 @@ function rebuildIndexes(parcels: ParcelRecord[]): ParcelCounts {
     if (parcel.status === 'verified') {
       if (isRefund) {
         verifiedRefundCount += 1;
+        refundCourierCounts[parcel.courier] = (refundCourierCounts[parcel.courier] ?? 0) + 1;
       } else {
         verifiedNormalCount += 1;
+        normalCourierCounts[parcel.courier] = (normalCourierCounts[parcel.courier] ?? 0) + 1;
       }
       const key = parcel.trackingNumber.trim();
       const existing = trackingIndex.get(key);
@@ -120,6 +134,8 @@ function rebuildIndexes(parcels: ParcelRecord[]): ParcelCounts {
     refundCount,
     verifiedNormalCount,
     verifiedRefundCount,
+    normalCourierCounts,
+    refundCourierCounts,
   };
 }
 
@@ -147,6 +163,8 @@ interface ScannerState {
   refundCount: number;
   verifiedNormalCount: number;
   verifiedRefundCount: number;
+  normalCourierCounts: Record<CourierCode, number>;
+  refundCourierCounts: Record<CourierCode, number>;
   selectedParcelIds: string[];
   isPaused: boolean;
   selectedScannerCourier: CourierCode;
@@ -281,6 +299,8 @@ export const useScannerStore = create<ScannerState>((set, get) => {
     refundCount: 0,
     verifiedNormalCount: 0,
     verifiedRefundCount: 0,
+    normalCourierCounts: createEmptyCourierCounts(),
+    refundCourierCounts: createEmptyCourierCounts(),
     selectedParcelIds: [],
     isPaused: false,
     selectedScannerCourier: 'LEX/Lazada',
@@ -535,6 +555,18 @@ export const useScannerStore = create<ScannerState>((set, get) => {
         refundCount: s.refundCount + (isRefund ? 1 : 0),
         verifiedNormalCount: s.verifiedNormalCount + (isRefund ? 0 : 1),
         verifiedRefundCount: s.verifiedRefundCount + (isRefund ? 1 : 0),
+        normalCourierCounts: isRefund
+          ? s.normalCourierCounts
+          : {
+              ...s.normalCourierCounts,
+              [resolvedCourier]: (s.normalCourierCounts[resolvedCourier] ?? 0) + 1,
+            },
+        refundCourierCounts: isRefund
+          ? {
+              ...s.refundCourierCounts,
+              [resolvedCourier]: (s.refundCourierCounts[resolvedCourier] ?? 0) + 1,
+            }
+          : s.refundCourierCounts,
         activeBatch:
           s.activeBatch && s.activeBatch.id === batchId
             ? { ...s.activeBatch, parcelCount: s.activeBatch.parcelCount + 1 }
@@ -671,6 +703,24 @@ export const useScannerStore = create<ScannerState>((set, get) => {
           0,
           s.verifiedRefundCount + (isVerified ? (movingToRefund ? 1 : -1) : 0)
         ),
+        normalCourierCounts: isVerified
+          ? {
+              ...s.normalCourierCounts,
+              [parcel.courier]: Math.max(
+                0,
+                (s.normalCourierCounts[parcel.courier] ?? 0) + (movingToRefund ? -1 : 1)
+              ),
+            }
+          : s.normalCourierCounts,
+        refundCourierCounts: isVerified
+          ? {
+              ...s.refundCourierCounts,
+              [parcel.courier]: Math.max(
+                0,
+                (s.refundCourierCounts[parcel.courier] ?? 0) + (movingToRefund ? 1 : -1)
+              ),
+            }
+          : s.refundCourierCounts,
       }));
       useSyncStore.getState().recordEnqueuedItem(256);
       triggerBackgroundSync();
@@ -697,6 +747,8 @@ export const useScannerStore = create<ScannerState>((set, get) => {
         refundCount: 0,
         verifiedNormalCount: 0,
         verifiedRefundCount: 0,
+        normalCourierCounts: createEmptyCourierCounts(),
+        refundCourierCounts: createEmptyCourierCounts(),
         selectedParcelIds: [],
         lastFeedback: null,
       });
@@ -822,6 +874,20 @@ export const useScannerStore = create<ScannerState>((set, get) => {
           target && isVerified && isRefund
             ? Math.max(0, s.verifiedRefundCount - 1)
             : s.verifiedRefundCount,
+        normalCourierCounts:
+          target && isVerified && !isRefund
+            ? {
+                ...s.normalCourierCounts,
+                [target.courier]: Math.max(0, (s.normalCourierCounts[target.courier] ?? 0) - 1),
+              }
+            : s.normalCourierCounts,
+        refundCourierCounts:
+          target && isVerified && isRefund
+            ? {
+                ...s.refundCourierCounts,
+                [target.courier]: Math.max(0, (s.refundCourierCounts[target.courier] ?? 0) - 1),
+              }
+            : s.refundCourierCounts,
         activeBatch:
           target && s.activeBatch && s.activeBatch.id === target.batchId
             ? {
@@ -947,8 +1013,26 @@ export const useScannerStore = create<ScannerState>((set, get) => {
           }
         }
 
+        const courierChanged = parcel.status === 'verified' && parcel.courier !== updates.courier;
+        const isRefund = (parcel.listType ?? 'normal') === 'refund';
         set((s) => ({
           parcels: nextParcels,
+          normalCourierCounts:
+            courierChanged && !isRefund
+              ? {
+                  ...s.normalCourierCounts,
+                  [parcel.courier]: Math.max(0, (s.normalCourierCounts[parcel.courier] ?? 0) - 1),
+                  [updates.courier]: (s.normalCourierCounts[updates.courier] ?? 0) + 1,
+                }
+              : s.normalCourierCounts,
+          refundCourierCounts:
+            courierChanged && isRefund
+              ? {
+                  ...s.refundCourierCounts,
+                  [parcel.courier]: Math.max(0, (s.refundCourierCounts[parcel.courier] ?? 0) - 1),
+                  [updates.courier]: (s.refundCourierCounts[updates.courier] ?? 0) + 1,
+                }
+              : s.refundCourierCounts,
           lastFeedback:
             s.lastFeedback && s.lastFeedback.parcel.id === id
               ? { ...s.lastFeedback, parcel: updated }
