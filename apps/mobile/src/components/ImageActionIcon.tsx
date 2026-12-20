@@ -7,28 +7,35 @@ interface ImageActionIconProps {
   parcelId: string;
   hasImage?: boolean;
   variant?: 'light' | 'dark';
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg';
   showLabel?: boolean;
   label?: string;
 }
 
 /**
  * Displays ONLY a crisp clickable icon (never renders the parcel image inline).
- * Tapping this icon opens the dedicated Full-Screen Parcel Image Viewer (/viewer/[id]).
+ * - When a local photo exists: opens Full-Screen Viewer (/viewer/[id]).
+ * - When no local photo exists: opens Scanner in manual capture mode for that row.
  */
 export function ImageActionIcon({
   parcelId,
-  hasImage = true,
+  hasImage = false,
   variant = 'light',
   size = 'md',
   showLabel = false,
-  label = 'View image',
+  label,
 }: ImageActionIconProps) {
   const router = useRouter();
 
   const dimensions =
-    size === 'sm' ? 'w-10 h-10' : size === 'lg' ? 'w-14 h-14' : 'w-12 h-12';
-  const iconSize = size === 'sm' ? 20 : size === 'lg' ? 26 : 22;
+    size === 'xs'
+      ? 'w-[17px] h-[17px]'
+      : size === 'sm'
+      ? 'w-9 h-9'
+      : size === 'lg'
+      ? 'w-14 h-14'
+      : 'w-11 h-11';
+  const iconSize = size === 'xs' ? 11 : size === 'sm' ? 18 : size === 'lg' ? 26 : 20;
 
   const containerStyle =
     variant === 'dark'
@@ -38,10 +45,16 @@ export function ImageActionIcon({
       : 'bg-light-surface-container-low border border-light-outline-variant';
 
   const iconColor =
-    variant === 'dark' ? '#10B981' : hasImage ? '#006C49' : '#94A3B8';
+    variant === 'dark' ? (hasImage ? '#10B981' : '#94A3B8') : hasImage ? '#006C49' : '#64748B';
+
+  const resolvedLabel = label ?? (hasImage ? 'View photo' : 'Add photo');
 
   const handlePress = () => {
-    router.push({ pathname: '/viewer/[id]', params: { id: parcelId } });
+    if (hasImage) {
+      router.push({ pathname: '/viewer/[id]', params: { id: parcelId } });
+    } else {
+      router.push({ pathname: '/(tabs)/scanner', params: { captureForId: parcelId } });
+    }
   };
 
   if (showLabel) {
@@ -49,16 +62,24 @@ export function ImageActionIcon({
       <Pressable
         onPress={handlePress}
         accessibilityRole="button"
-        accessibilityLabel={`View parcel image for ${parcelId}`}
+        accessibilityLabel={`${resolvedLabel} for ${parcelId}`}
         className={`flex-row items-center gap-2 px-3 py-2 rounded-md active:opacity-80 ${containerStyle}`}
       >
-        <MaterialIcons name="photo-library" size={iconSize} color={iconColor} />
+        <MaterialIcons
+          name={hasImage ? 'photo-library' : 'add-a-photo'}
+          size={iconSize}
+          color={iconColor}
+        />
         <Text
           className={`font-medium text-xs ${
-            variant === 'dark' ? 'text-dark-on-surface' : 'text-on-emerald-tint'
+            variant === 'dark'
+              ? 'text-dark-on-surface'
+              : hasImage
+              ? 'text-on-emerald-tint'
+              : 'text-light-on-surface'
           }`}
         >
-          {label}
+          {resolvedLabel}
         </Text>
       </Pressable>
     );
@@ -67,16 +88,23 @@ export function ImageActionIcon({
   return (
     <Pressable
       onPress={handlePress}
+      hitSlop={size === 'xs' ? 6 : undefined}
       accessibilityRole="button"
-      accessibilityLabel={`View parcel image for ${parcelId}`}
-      className={`${dimensions} rounded-md items-center justify-center shrink-0 active:opacity-75 ${containerStyle}`}
+      accessibilityLabel={`${resolvedLabel} for ${parcelId}`}
+      className={`${dimensions} ${
+        size === 'xs' ? 'rounded' : 'rounded-md'
+      } items-center justify-center shrink-0 active:opacity-75 ${containerStyle}`}
     >
-      <MaterialIcons name="image" size={iconSize} color={iconColor} />
-      {hasImage && (
-        <View className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-light-primary items-center justify-center border border-white">
-          <MaterialIcons name="visibility" size={10} color="#FFFFFF" />
+      <MaterialIcons
+        name={hasImage ? 'image' : 'add-a-photo'}
+        size={iconSize}
+        color={iconColor}
+      />
+      {hasImage && size !== 'xs' ? (
+        <View className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-light-primary items-center justify-center border border-white">
+          <MaterialIcons name="visibility" size={9} color="#FFFFFF" />
         </View>
-      )}
+      ) : null}
     </Pressable>
   );
 }

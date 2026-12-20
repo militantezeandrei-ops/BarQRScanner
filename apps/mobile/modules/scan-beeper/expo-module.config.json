@@ -1,0 +1,7 @@
+{
+  "name": "scan-beeper",
+  "platforms": ["android"],
+  "android": {
+    "modules": ["expo.modules.scanbeeper.ScanBeeperModule"]
+  }
+}

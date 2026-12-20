@@ -1,27 +1,30 @@
 import Papa from 'papaparse';
+import { formatDateFolder, formatTimeHms } from './courier';
 import { CsvExportRow, ParcelRecord } from './types';
 
 export const CSV_COLUMNS: (keyof CsvExportRow)[] = [
   'tracking_number',
   'courier',
-  'timestamp',
-  'staff',
-  'status',
-  'batch_id',
+  'list_type',
   'barcode_format',
-  'image_filename',
+  'scan_date',
+  'scan_time',
+  'status',
 ];
 
 export function mapParcelsToCsvRows(parcels: ParcelRecord[]): CsvExportRow[] {
-  return parcels.map((p) => ({
+  const sorted = [...parcels].sort(
+    (a, b) => new Date(b.scannedAt).getTime() - new Date(a.scannedAt).getTime()
+  );
+
+  return sorted.map((p) => ({
     tracking_number: p.trackingNumber,
     courier: p.courier,
-    timestamp: p.scannedAt,
-    staff: `${p.staffName} (${p.staffCode})`,
-    status: p.status,
-    batch_id: p.batchCode,
+    list_type: p.listType ?? 'normal',
     barcode_format: p.barcodeFormat,
-    image_filename: p.remoteImagePath ?? p.imageFilename,
+    scan_date: formatDateFolder(p.scannedAt),
+    scan_time: formatTimeHms(p.scannedAt),
+    status: p.status,
   }));
 }
 

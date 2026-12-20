@@ -2,77 +2,174 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildOrganizedImagePath,
+  COURIER_COLORS,
+  COURIERS,
   CSV_COLUMNS,
   detectCourierFromTracking,
   formatBytes,
   formatDateFolder,
+  formatDateHeading,
+  formatDateTime,
+  formatTimeHms,
   generateParcelsCsv,
+  groupParcelsByDate,
   mapParcelsToCsvRows,
   sanitizeFilenameSegment,
+  validateAndDetectPhCourier,
   type ParcelRecord,
 } from '../src';
 
-describe('detectCourierFromTracking', () => {
-  it('detects UPS tracking numbers', () => {
-    assert.deepEqual(detectCourierFromTracking('1Z999AA10123456784'), {
-      courier: 'UPS',
-      serviceLevel: 'UPS Ground',
-    });
-    assert.deepEqual(detectCourierFromTracking('t1234567890'), {
-      courier: 'UPS',
-      serviceLevel: 'UPS Ground',
-    });
+describe('validateAndDetectPhCourier', () => {
+  it('defines the exact 9 Philippines couriers', () => {
+    assert.deepEqual(COURIERS, [
+      'LEX/Lazada',
+      'SPX/Shopee',
+      'Flash Express',
+      'J&T Express',
+      'XDE',
+      'YTO Express',
+      'J&T Cargo',
+      'Ninja Van',
+      'Drop Off',
+    ]);
   });
 
-  it('detects USPS tracking numbers', () => {
-    assert.deepEqual(detectCourierFromTracking('94001118992238471902'), {
-      courier: 'USPS',
-      serviceLevel: 'USPS Priority',
-    });
-    assert.deepEqual(detectCourierFromTracking('EA123456789US'), {
-      courier: 'USPS',
-      serviceLevel: 'USPS Priority',
-    });
+  it('defines brand colors for all 9 Philippines couriers', () => {
+    const hexRegex = /^#[0-9A-Fa-f]{6}$/;
+    for (const courier of COURIERS) {
+      const palette = COURIER_COLORS[courier];
+      assert.ok(palette, `Missing COURIER_COLORS entry for ${courier}`);
+      for (const key of ['bg', 'text', 'tintBg', 'tintBorder', 'tintText'] as const) {
+        assert.match(palette[key], hexRegex, `Invalid hex for ${courier}.${key}`);
+      }
+    }
   });
 
-  it('detects DHL tracking numbers', () => {
-    assert.deepEqual(detectCourierFromTracking('JD0146000087421902'), {
-      courier: 'DHL',
-      serviceLevel: 'DHL Express',
-    });
-    assert.deepEqual(detectCourierFromTracking('1234567890'), {
-      courier: 'DHL',
-      serviceLevel: 'DHL Express',
-    });
+  it('detects SPX/Shopee tracking numbers', () => {
+    assert.equal(validateAndDetectPhCourier('SPEPH061234567890').courier, 'SPX/Shopee');
+    assert.equal(validateAndDetectPhCourier('spxph04123456789a').courier, 'SPX/Shopee');
+    assert.equal(validateAndDetectPhCourier('SPX123456789012').courier, 'SPX/Shopee');
+    assert.equal(validateAndDetectPhCourier('PH2412345678901A').courier, 'SPX/Shopee');
   });
 
-  it('detects FedEx tracking numbers', () => {
-    assert.deepEqual(detectCourierFromTracking('794698712345'), {
-      courier: 'FedEx',
-      serviceLevel: 'FedEx Priority',
-    });
-    assert.deepEqual(detectCourierFromTracking('123456789012345'), {
-      courier: 'FedEx',
-      serviceLevel: 'FedEx Priority',
-    });
-    assert.deepEqual(detectCourierFromTracking('96120190000000000001'), {
-      courier: 'FedEx',
-      serviceLevel: 'FedEx Priority',
-    });
+  it('detects LEX/Lazada tracking numbers', () => {
+    assert.equal(validateAndDetectPhCourier('LEXPH0123456789').courier, 'LEX/Lazada');
+    assert.equal(validateAndDetectPhCourier('LXPH0123456789').courier, 'LEX/Lazada');
+    assert.equal(validateAndDetectPhCourier('LEL0123456789').courier, 'LEX/Lazada');
+    assert.equal(validateAndDetectPhCourier('LZD0123456789').courier, 'LEX/Lazada');
+    assert.equal(validateAndDetectPhCourier('MPDS-361988186-8383').courier, 'LEX/Lazada');
+    assert.equal(validateAndDetectPhCourier('MP1354062276').courier, 'LEX/Lazada');
+    assert.equal(validateAndDetectPhCourier('J30MP00003625047').courier, 'LEX/Lazada');
+    assert.equal(validateAndDetectPhCourier('MYMP000000913140').courier, 'LEX/Lazada');
   });
 
-  it('falls back to Other for unrecognized tracking numbers', () => {
-    assert.deepEqual(detectCourierFromTracking('CUSTOM-99'), {
-      courier: 'Other',
-      serviceLevel: 'Standard Parcel',
-    });
+  it('detects Flash Express tracking numbers', () => {
+    assert.equal(validateAndDetectPhCourier('P42038EQCRFF').courier, 'Flash Express');
+    assert.equal(validateAndDetectPhCourier('P01234567890123').courier, 'Flash Express');
+    assert.equal(validateAndDetectPhCourier('FE1234567890').courier, 'Flash Express');
+    assert.equal(validateAndDetectPhCourier('FEX1234567890').courier, 'Flash Express');
+    assert.equal(validateAndDetectPhCourier('FLPH1234567890').courier, 'Flash Express');
+  });
+
+  it('detects J&T Express tracking numbers', () => {
+    assert.equal(validateAndDetectPhCourier('781234567890').courier, 'J&T Express');
+    assert.equal(validateAndDetectPhCourier('941351660566').courier, 'J&T Express');
+    assert.equal(validateAndDetectPhCourier('351234567890').courier, 'J&T Express');
+    assert.equal(validateAndDetectPhCourier('JT1234567890').courier, 'J&T Express');
+    assert.equal(validateAndDetectPhCourier('JTE1234567890').courier, 'J&T Express');
+    assert.equal(validateAndDetectPhCourier('JD0123456789').courier, 'J&T Express');
+  });
+
+  it('detects J&T Cargo tracking numbers', () => {
+    assert.equal(validateAndDetectPhCourier('200123456789').courier, 'J&T Cargo');
+    assert.equal(validateAndDetectPhCourier('JTC123456789').courier, 'J&T Cargo');
+    assert.equal(validateAndDetectPhCourier('JTCARGO123456').courier, 'J&T Cargo');
+    assert.equal(validateAndDetectPhCourier('CG1234567890').courier, 'J&T Cargo');
+  });
+
+  it('detects XDE tracking numbers', () => {
+    assert.equal(validateAndDetectPhCourier('XDE123456789').courier, 'XDE');
+    assert.equal(validateAndDetectPhCourier('XSM012345678901').courier, 'XDE');
+    assert.equal(validateAndDetectPhCourier('XSW012345678901').courier, 'XDE');
+    assert.equal(validateAndDetectPhCourier('XMX123456789').courier, 'XDE');
+  });
+
+  it('detects YTO Express tracking numbers', () => {
+    assert.equal(validateAndDetectPhCourier('YT123456789012').courier, 'YTO Express');
+    assert.equal(validateAndDetectPhCourier('YTO1234567890').courier, 'YTO Express');
+    assert.equal(validateAndDetectPhCourier('YTP1234567890').courier, 'YTO Express');
+  });
+
+  it('detects Ninja Van tracking numbers', () => {
+    assert.equal(validateAndDetectPhCourier('NVPH1234567890').courier, 'Ninja Van');
+    assert.equal(validateAndDetectPhCourier('NVPK12345678').courier, 'Ninja Van');
+    assert.equal(validateAndDetectPhCourier('NVSG1234567890').courier, 'Ninja Van');
+    assert.equal(validateAndDetectPhCourier('NLPH1234567890').courier, 'Ninja Van');
+    assert.equal(validateAndDetectPhCourier('SHP123456789NV').courier, 'Ninja Van');
+    assert.equal(validateAndDetectPhCourier('NJV1234567890').courier, 'Ninja Van');
+    assert.equal(validateAndDetectPhCourier('TKPH987654321').courier, 'Ninja Van');
+  });
+
+  it('detects Drop Off prefix codes', () => {
+    assert.equal(validateAndDetectPhCourier('DO12345678').courier, 'Drop Off');
+    assert.equal(validateAndDetectPhCourier('DROP-12345678').courier, 'Drop Off');
+    assert.equal(validateAndDetectPhCourier('RTS12345678').courier, 'Drop Off');
+  });
+
+  it('rejects links, QR schemes, phone numbers, whitespace, and non-PH codes', () => {
+    const rejected = [
+      '',
+      '   ',
+      'https://spx.ph/track?id=SPEPH061234567890',
+      'http://shopee.ph/promo',
+      'www.lazada.com.ph/products/123',
+      'shopee.ph',
+      'mailto:test@example.com',
+      'tel:+639171234567',
+      'WIFI:S:Store;T:WPA;P:pass;;',
+      'BEGIN:VCARD\nFN:Test\nEND:VCARD',
+      '{"tracking":"SPEPH061234567890"}',
+      '09171234567',
+      '639171234567',
+      'Hello World 12345',
+      '1Z999AA10123456784',
+      '94001118992238471902',
+      'SHORT1',
+      '-SPEPH061234567890',
+      'SPEPH--061234567890',
+    ];
+    for (const input of rejected) {
+      const result = validateAndDetectPhCourier(input);
+      assert.equal(result.valid, false, `Expected "${input}" to be rejected`);
+      assert.equal(result.courier, null);
+    }
+    assert.equal(detectCourierFromTracking('https://spx.ph'), null);
+    assert.equal(detectCourierFromTracking('1Z999AA10123456784'), null);
+  });
+
+  it('supports dropOffMode while still rejecting links and phone numbers', () => {
+    const matched = validateAndDetectPhCourier('SPEPH061234567890', { dropOffMode: true });
+    assert.equal(matched.valid, true);
+    assert.equal(matched.courier, 'Drop Off');
+
+    const fallback = validateAndDetectPhCourier('ABC1234567', { dropOffMode: true });
+    assert.equal(fallback.valid, true);
+    assert.equal(fallback.courier, 'Drop Off');
+
+    const url = validateAndDetectPhCourier('https://shopee.ph/item/123', { dropOffMode: true });
+    assert.equal(url.valid, false);
+    assert.equal(url.courier, null);
+
+    const phone = validateAndDetectPhCourier('09171234567', { dropOffMode: true });
+    assert.equal(phone.valid, false);
+    assert.equal(phone.courier, null);
   });
 });
 
 describe('path and formatting helpers', () => {
   it('sanitizes filename segments', () => {
-    assert.equal(sanitizeFilenameSegment('  1Z/999:AA*1  '), '1Z_999_AA_1');
-    assert.equal(sanitizeFilenameSegment('ABC-123_xyz'), 'ABC-123_xyz');
+    assert.equal(sanitizeFilenameSegment('  SPEPH/06:12*3  '), 'SPEPH_06_12_3');
+    assert.equal(sanitizeFilenameSegment('MPDS-361988186-8383'), 'MPDS-361988186-8383');
   });
 
   it('formats date folders as YYYY-MM-DD', () => {
@@ -84,14 +181,40 @@ describe('path and formatting helpers', () => {
     assert.equal(formatDateFolder(iso), expected);
   });
 
-  it('builds organized image paths', () => {
+  it('formats date/time as YYYY-MM-DD HH:mm:ss', () => {
+    const iso = '2026-03-07T12:34:56.000Z';
+    assert.equal(formatDateTime(iso), `${formatDateFolder(iso)} ${formatTimeHms(iso)}`);
+  });
+
+  it('formats date headings for Today, Yesterday, and older dates', () => {
+    const ref = new Date(2026, 11, 20, 12, 0, 0);
+    assert.equal(formatDateHeading('2026-12-20', ref), '2026-12-20 · Today');
+    assert.equal(formatDateHeading('2026-12-19', ref), '2026-12-19 · Yesterday');
+    assert.equal(formatDateHeading('2026-12-18', ref), '2026-12-18 · Fri, Dec 18');
+  });
+
+  it('builds organized image paths using safe courier folder slugs', () => {
     const iso = '2026-12-18T12:00:00.000Z';
     const expectedDate = formatDateFolder(iso);
-    const result = buildOrganizedImagePath('1Z/999 AA', 'UPS', iso);
-    assert.deepEqual(result, {
-      folderPath: `${expectedDate}/UPS`,
-      filename: '1Z_999_AA.jpg',
-      fullRelativePath: `${expectedDate}/UPS/1Z_999_AA.jpg`,
+    assert.deepEqual(buildOrganizedImagePath('SPEPH061234567890', 'SPX/Shopee', iso), {
+      folderPath: `${expectedDate}/SPX-Shopee`,
+      filename: 'SPEPH061234567890.jpg',
+      fullRelativePath: `${expectedDate}/SPX-Shopee/SPEPH061234567890.jpg`,
+    });
+    assert.deepEqual(buildOrganizedImagePath('LEXPH0123456789', 'LEX/Lazada', iso), {
+      folderPath: `${expectedDate}/LEX-Lazada`,
+      filename: 'LEXPH0123456789.jpg',
+      fullRelativePath: `${expectedDate}/LEX-Lazada/LEXPH0123456789.jpg`,
+    });
+    assert.deepEqual(buildOrganizedImagePath('781234567890', 'J&T Express', iso), {
+      folderPath: `${expectedDate}/JnT-Express`,
+      filename: '781234567890.jpg',
+      fullRelativePath: `${expectedDate}/JnT-Express/781234567890.jpg`,
+    });
+    assert.deepEqual(buildOrganizedImagePath('200123456789', 'J&T Cargo', iso), {
+      folderPath: `${expectedDate}/JnT-Cargo`,
+      filename: '200123456789.jpg',
+      fullRelativePath: `${expectedDate}/JnT-Cargo/200123456789.jpg`,
     });
   });
 
@@ -104,92 +227,140 @@ describe('path and formatting helpers', () => {
   });
 });
 
+describe('date grouping helper', () => {
+  it('groups parcels by local scan date and sorts groups and items newest first', () => {
+    const d1Early = new Date(2026, 11, 17, 9, 0, 0).toISOString();
+    const d1Late = new Date(2026, 11, 17, 15, 30, 0).toISOString();
+    const d2 = new Date(2026, 11, 18, 10, 0, 0).toISOString();
+
+    const makeParcel = (id: string, scannedAt: string): ParcelRecord => ({
+      id,
+      trackingNumber: id,
+      courier: 'SPX/Shopee',
+      barcodeFormat: 'CODE-128',
+      status: 'verified',
+      listType: 'normal',
+      batchId: 'batch-1',
+      batchCode: '#2026-12-18',
+      staffId: 'personal-device',
+      staffName: 'Personal',
+      staffCode: 'DEVICE',
+      scannedAt,
+      localImageUri: null,
+      remoteImagePath: null,
+      remoteImageUrl: null,
+      imageFilename: `${id}.jpg`,
+      imageSizeBytes: 0,
+      imageWidth: 0,
+      imageHeight: 0,
+      syncStatus: 'synced',
+    });
+
+    const groups = groupParcelsByDate([
+      makeParcel('a', d1Early),
+      makeParcel('c', d2),
+      makeParcel('b', d1Late),
+    ]);
+
+    assert.equal(groups.length, 2);
+    assert.equal(groups[0].date, formatDateFolder(d2));
+    assert.deepEqual(
+      groups[0].parcels.map((p) => p.id),
+      ['c']
+    );
+    assert.equal(groups[1].date, formatDateFolder(d1Late));
+    assert.deepEqual(
+      groups[1].parcels.map((p) => p.id),
+      ['b', 'a']
+    );
+  });
+});
+
 describe('CSV export helpers', () => {
   const sampleParcels: ParcelRecord[] = [
     {
       id: 'pcl-1',
-      trackingNumber: '1Z999AA10123456784',
-      courier: 'UPS',
-      serviceLevel: 'UPS Ground',
+      trackingNumber: 'SPEPH061234567890',
+      courier: 'SPX/Shopee',
+      serviceLevel: 'SPX/Shopee',
       barcodeFormat: 'CODE-128',
       status: 'verified',
+      listType: 'normal',
       batchId: 'batch-1',
-      batchCode: '#B-402',
-      staffId: 'uuid-1',
-      staffName: 'M. Vance',
-      staffCode: 'WH-4082',
+      batchCode: '#2026-12-18',
+      staffId: 'personal-device',
+      staffName: 'Personal',
+      staffCode: 'DEVICE',
       scannedAt: '2026-12-18T10:15:00.000Z',
       localImageUri: null,
-      remoteImagePath: '2026-12-18/UPS/1Z999AA10123456784.jpg',
+      remoteImagePath: '2026-12-18/SPX-Shopee/SPEPH061234567890.jpg',
       remoteImageUrl: null,
-      imageFilename: '1Z999AA10123456784.jpg',
-      imageSizeBytes: 335872,
-      imageWidth: 1600,
-      imageHeight: 1200,
+      imageFilename: 'SPEPH061234567890.jpg',
+      imageSizeBytes: 0,
+      imageWidth: 0,
+      imageHeight: 0,
       syncStatus: 'synced',
     },
     {
       id: 'pcl-2',
-      trackingNumber: '794698712345',
-      courier: 'FedEx',
-      serviceLevel: 'FedEx Priority',
+      trackingNumber: '781234567890',
+      courier: 'J&T Express',
+      serviceLevel: 'J&T Express',
       barcodeFormat: 'QR_CODE',
       status: 'duplicate',
+      listType: 'refund',
       batchId: 'batch-1',
-      batchCode: '#B-402',
-      staffId: 'uuid-1',
-      staffName: 'A. Chen',
-      staffCode: 'WH-1009',
+      batchCode: '#2026-12-18',
+      staffId: 'personal-device',
+      staffName: 'Personal',
+      staffCode: 'DEVICE',
       scannedAt: '2026-12-18T10:20:00.000Z',
       localImageUri: null,
       remoteImagePath: null,
       remoteImageUrl: null,
-      imageFilename: '794698712345.jpg',
-      imageSizeBytes: 301056,
-      imageWidth: 1600,
-      imageHeight: 1200,
+      imageFilename: '781234567890.jpg',
+      imageSizeBytes: 0,
+      imageWidth: 0,
+      imageHeight: 0,
       syncStatus: 'pending',
     },
   ];
 
-  it('maps parcels to CSV rows using remoteImagePath fallback to imageFilename', () => {
+  it('maps parcels to simplified CSV rows including normal and refund list_type sorted newest-first', () => {
     const rows = mapParcelsToCsvRows(sampleParcels);
     assert.deepEqual(rows, [
       {
-        tracking_number: '1Z999AA10123456784',
-        courier: 'UPS',
-        timestamp: '2026-12-18T10:15:00.000Z',
-        staff: 'M. Vance (WH-4082)',
-        status: 'verified',
-        batch_id: '#B-402',
-        barcode_format: 'CODE-128',
-        image_filename: '2026-12-18/UPS/1Z999AA10123456784.jpg',
+        tracking_number: '781234567890',
+        courier: 'J&T Express',
+        list_type: 'refund',
+        barcode_format: 'QR_CODE',
+        scan_date: formatDateFolder('2026-12-18T10:20:00.000Z'),
+        scan_time: formatTimeHms('2026-12-18T10:20:00.000Z'),
+        status: 'duplicate',
       },
       {
-        tracking_number: '794698712345',
-        courier: 'FedEx',
-        timestamp: '2026-12-18T10:20:00.000Z',
-        staff: 'A. Chen (WH-1009)',
-        status: 'duplicate',
-        batch_id: '#B-402',
-        barcode_format: 'QR_CODE',
-        image_filename: '794698712345.jpg',
+        tracking_number: 'SPEPH061234567890',
+        courier: 'SPX/Shopee',
+        list_type: 'normal',
+        barcode_format: 'CODE-128',
+        scan_date: formatDateFolder('2026-12-18T10:15:00.000Z'),
+        scan_time: formatTimeHms('2026-12-18T10:15:00.000Z'),
+        status: 'verified',
       },
     ]);
   });
 
-  it('generates CSV with expected header columns and CRLF line endings', () => {
+  it('generates CSV with simplified header columns including list_type and CRLF line endings', () => {
     const csv = generateParcelsCsv(sampleParcels);
     const lines = csv.split('\r\n');
+    const date1 = formatDateFolder('2026-12-18T10:15:00.000Z');
+    const time1 = formatTimeHms('2026-12-18T10:15:00.000Z');
+    const date2 = formatDateFolder('2026-12-18T10:20:00.000Z');
+    const time2 = formatTimeHms('2026-12-18T10:20:00.000Z');
+
     assert.equal(lines.length, 3);
     assert.equal(lines[0], CSV_COLUMNS.join(','));
-    assert.equal(
-      lines[1],
-      '1Z999AA10123456784,UPS,2026-12-18T10:15:00.000Z,M. Vance (WH-4082),verified,#B-402,CODE-128,2026-12-18/UPS/1Z999AA10123456784.jpg'
-    );
-    assert.equal(
-      lines[2],
-      '794698712345,FedEx,2026-12-18T10:20:00.000Z,A. Chen (WH-1009),duplicate,#B-402,QR_CODE,794698712345.jpg'
-    );
+    assert.equal(lines[1], `781234567890,J&T Express,refund,QR_CODE,${date2},${time2},duplicate`);
+    assert.equal(lines[2], `SPEPH061234567890,SPX/Shopee,normal,CODE-128,${date1},${time1},verified`);
   });
 });

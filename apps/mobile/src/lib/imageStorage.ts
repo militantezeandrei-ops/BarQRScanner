@@ -3,7 +3,12 @@ import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { buildOrganizedImagePath, CourierCode } from '@scantrack/shared';
 
-const BASE_DIR = `${FileSystem.documentDirectory ?? ''}ScanTrack/`;
+function getBaseDir(): string {
+  if (!FileSystem.documentDirectory) {
+    throw new Error('Local document storage directory is unavailable on this device.');
+  }
+  return `${FileSystem.documentDirectory}ScanTrack/`;
+}
 
 export interface SavedImageMeta {
   localUri: string;
@@ -25,7 +30,7 @@ export async function saveOrganizedParcelPhoto(
     scannedAtIso
   );
 
-  const targetDir = `${BASE_DIR}${folderPath}/`;
+  const targetDir = `${getBaseDir()}${folderPath}/`;
   await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
 
   const normalizedSource = sourceUri.startsWith('file://') ? sourceUri : `file://${sourceUri}`;
@@ -60,7 +65,7 @@ export async function moveOrganizedParcelPhoto(
     scannedAtIso
   );
 
-  const targetDir = `${BASE_DIR}${folderPath}/`;
+  const targetDir = `${getBaseDir()}${folderPath}/`;
   await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
   const targetUri = `${targetDir}${filename}`;
 
@@ -81,6 +86,24 @@ export async function moveOrganizedParcelPhoto(
     relativePath: fullRelativePath,
     sizeBytes,
   };
+}
+
+export async function deleteLocalParcelPhoto(localUri: string | null | undefined): Promise<void> {
+  if (!localUri) return;
+  try {
+    await FileSystem.deleteAsync(localUri, { idempotent: true });
+  } catch {
+    // Non-fatal if the local file was already removed externally
+  }
+}
+
+export async function clearAllLocalPhotos(): Promise<void> {
+  try {
+    if (!FileSystem.documentDirectory) return;
+    await FileSystem.deleteAsync(`${FileSystem.documentDirectory}ScanTrack/`, { idempotent: true });
+  } catch {
+    // Non-fatal if the directory does not exist
+  }
 }
 
 export async function shareParcelImage(localUri: string): Promise<void> {

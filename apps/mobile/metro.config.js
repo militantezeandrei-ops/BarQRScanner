@@ -1,13 +1,25 @@
+const Module = require('module');
 const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
 
 const projectRoot = __dirname;
 const workspaceRoot = path.resolve(projectRoot, '../..');
+const mobileNodeModules = path.resolve(projectRoot, 'node_modules');
+
+// In npm workspaces, react-native may be nested in apps/mobile/node_modules while
+// nativewind / react-native-css-interop are hoisted to root node_modules.
+const existingNodePath = process.env.NODE_PATH
+  ? process.env.NODE_PATH.split(path.delimiter).filter(Boolean)
+  : [];
+if (!existingNodePath.includes(mobileNodeModules)) {
+  process.env.NODE_PATH = [mobileNodeModules, ...existingNodePath].join(path.delimiter);
+  Module._initPaths();
+}
 
 const config = getDefaultConfig(projectRoot);
-config.watchFolders = [workspaceRoot];
+config.watchFolders = Array.from(new Set([...(config.watchFolders ?? []), workspaceRoot]));
 config.resolver.nodeModulesPaths = [
-  path.resolve(projectRoot, 'node_modules'),
+  mobileNodeModules,
   path.resolve(workspaceRoot, 'node_modules'),
 ];
 

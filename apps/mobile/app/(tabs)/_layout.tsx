@@ -13,31 +13,13 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Home',
+          title: 'Table',
         }}
       />
       <Tabs.Screen
         name="scanner"
         options={{
           title: 'Scan',
-        }}
-      />
-      <Tabs.Screen
-        name="parcels"
-        options={{
-          title: 'Parcels',
-        }}
-      />
-      <Tabs.Screen
-        name="images"
-        options={{
-          title: 'Local',
-        }}
-      />
-      <Tabs.Screen
-        name="profile"
-        options={{
-          title: 'Hub',
         }}
       />
     </Tabs>

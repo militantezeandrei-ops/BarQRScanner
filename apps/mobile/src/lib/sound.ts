@@ -1,57 +1,91 @@
-import { createAudioPlayer, AudioPlayer } from 'expo-audio';
+import { Platform } from 'react-native';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as Haptics from 'expo-haptics';
 
-const successBellAsset = require('../../assets/sounds/success-bell.wav');
-const duplicateAlertAsset = require('../../assets/sounds/duplicate-alert.wav');
+export interface AudioStatus {
+  mediaVolume: number;
+  mediaMaxVolume: number;
+  notifVolume: number;
+  notifMaxVolume: number;
+  ringerMode: number;
+  loaded: boolean;
+}
 
-let successPlayer: AudioPlayer | null = null;
-let duplicatePlayer: AudioPlayer | null = null;
+export interface SoundPlayResult {
+  played: boolean;
+  muted: boolean;
+  engine?: string;
+  mediaVolume?: number;
+  mediaMaxVolume?: number;
+  notifVolume?: number;
+  notifMaxVolume?: number;
+  ringerMode?: number;
+}
 
-function ensurePlayers(): void {
-  if (!successPlayer) {
-    successPlayer = createAudioPlayer(successBellAsset);
-  }
-  if (!duplicatePlayer) {
-    duplicatePlayer = createAudioPlayer(duplicateAlertAsset);
+interface ScanBeeperNativeModule {
+  preload: () => AudioStatus;
+  playSuccess: () => SoundPlayResult;
+  playDuplicate: () => SoundPlayResult;
+  getAudioStatus: () => AudioStatus;
+}
+
+const nativeBeeper =
+  Platform.OS === 'android'
+    ? requireOptionalNativeModule<ScanBeeperNativeModule>('ScanBeeper')
+    : null;
+
+export async function preloadSounds(): Promise<void> {
+  if (Platform.OS !== 'android' || !nativeBeeper) return;
+  try {
+    nativeBeeper.preload();
+  } catch {
+    // Gracefully ignore native preload errors
   }
 }
 
-export async function playSuccessBell(enabled: boolean): Promise<void> {
+export function getAudioStatus(): AudioStatus | null {
+  if (Platform.OS !== 'android' || !nativeBeeper) return null;
   try {
-    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    if (!enabled) return;
-    ensurePlayers();
-    if (successPlayer) {
-      successPlayer.seekTo(0);
-      successPlayer.play();
-    }
+    return nativeBeeper.getAudioStatus();
   } catch {
-    // Gracefully ignore audio errors on simulators/web
+    return null;
   }
 }
 
-export async function playDuplicateAlert(enabled: boolean): Promise<void> {
-  try {
-    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-    if (!enabled) return;
-    ensurePlayers();
-    if (duplicatePlayer) {
-      duplicatePlayer.seekTo(0);
-      duplicatePlayer.play();
-    }
-  } catch {
-    // Gracefully ignore audio errors on simulators/web
+export async function playSuccessBell(enabled: boolean): Promise<SoundPlayResult> {
+  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+  if (!enabled || Platform.OS === 'web') {
+    return { played: false, muted: false };
   }
+
+  if (Platform.OS === 'android' && nativeBeeper) {
+    try {
+      return nativeBeeper.playSuccess();
+    } catch {
+      return { played: false, muted: false, engine: 'error' };
+    }
+  }
+
+  return { played: false, muted: false };
+}
+
+export async function playDuplicateAlert(enabled: boolean): Promise<SoundPlayResult> {
+  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+  if (!enabled || Platform.OS === 'web') {
+    return { played: false, muted: false };
+  }
+
+  if (Platform.OS === 'android' && nativeBeeper) {
+    try {
+      return nativeBeeper.playDuplicate();
+    } catch {
+      return { played: false, muted: false, engine: 'error' };
+    }
+  }
+
+  return { played: false, muted: false };
 }
 
 export function releaseSoundPlayers(): void {
-  try {
-    successPlayer?.remove();
-    duplicatePlayer?.remove();
-  } catch {
-    // Ignore cleanup errors
-  } finally {
-    successPlayer = null;
-    duplicatePlayer = null;
-  }
+  // Native ScanBeeperModule cleans up SoundPool and ToneGenerator instances in OnDestroy.
 }

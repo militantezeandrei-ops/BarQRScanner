@@ -1,55 +1,101 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { formatBytes, formatShortDateTime } from '@scantrack/shared';
+import {
+  CourierCode,
+  COURIER_COLORS,
+  COURIERS,
+  formatBytes,
+  formatDateTime,
+  ParcelListType,
+} from '@scantrack/shared';
 import { useScannerStore } from '../../src/store/useScannerStore';
-import { exportParcelsToCsvAndShare } from '../../src/lib/exportService';
+import { useNotificationStore } from '../../src/store/useNotificationStore';
 import { ScreenHeader } from '../../src/components/ScreenHeader';
 import { StatusBadge } from '../../src/components/StatusBadge';
-import { ImageActionIcon } from '../../src/components/ImageActionIcon';
 
 export default function ParcelDetailsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const parcels = useScannerStore((s) => s.parcels);
+  const parcel = useScannerStore((s) => (id ? s.getParcelById(id) : null));
   const removeParcel = useScannerStore((s) => s.removeParcel);
+  const organizeParcel = useScannerStore((s) => s.organizeParcel);
+  const moveParcelListType = useScannerStore((s) => s.moveParcelListType);
 
-  const parcel = parcels.find((p) => p.id === id);
+  const [savingCourier, setSavingCourier] = useState(false);
+  const [savingList, setSavingList] = useState(false);
 
   if (!parcel) {
     return (
       <SafeAreaView className="flex-1 bg-light-surface">
-        <ScreenHeader title="Parcel Details" backLabel="Parcels" />
+        <ScreenHeader title="Scan Details" backLabel="Table" />
         <View className="flex-1 items-center justify-center px-6 gap-2">
           <MaterialIcons name="search-off" size={40} color="#94A3B8" />
-          <Text className="font-medium text-base text-light-on-surface">Parcel not found</Text>
+          <Text className="font-medium text-base text-light-on-surface">Record not found</Text>
         </View>
       </SafeAreaView>
     );
   }
 
+  const hasPhoto = Boolean(parcel.localImageUri);
+
   const handleCopy = async () => {
     await Clipboard.setStringAsync(parcel.trackingNumber);
-    Alert.alert('Copied', `${parcel.trackingNumber} copied to clipboard.`);
+    useNotificationStore.getState().notify({
+      type: 'info',
+      title: 'Copied',
+      subtitle: parcel.trackingNumber,
+      badge: 'COPY',
+    });
   };
 
-  const handleExportRow = async () => {
+  const handleChangeCourier = async (nextCourier: CourierCode) => {
+    if (nextCourier === parcel.courier || savingCourier) return;
+    setSavingCourier(true);
     try {
-      await exportParcelsToCsvAndShare([parcel], `parcel_${parcel.trackingNumber}`);
-    } catch (err) {
-      Alert.alert('Export error', err instanceof Error ? err.message : 'Unable to export row.');
+      await organizeParcel(parcel.id, {
+        courier: nextCourier,
+        batchCode: parcel.batchCode,
+        trackingNumber: parcel.trackingNumber,
+      });
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: 'Courier Updated',
+        subtitle: nextCourier,
+      });
+    } finally {
+      setSavingCourier(false);
+    }
+  };
+
+  const handleMoveList = async (nextListType: ParcelListType) => {
+    const currentList = parcel.listType ?? 'normal';
+    if (currentList === nextListType || savingList) return;
+    setSavingList(true);
+    try {
+      await moveParcelListType(parcel.id, nextListType);
+    } finally {
+      setSavingList(false);
+    }
+  };
+
+  const handlePhotoAction = () => {
+    if (hasPhoto) {
+      router.push({ pathname: '/viewer/[id]', params: { id: parcel.id } });
+    } else {
+      router.push({ pathname: '/(tabs)/scanner', params: { captureForId: parcel.id } });
     }
   };
 
   const handleDelete = () => {
-    Alert.alert('Remove record', `Delete parcel ${parcel.trackingNumber} from local SQLite?`, [
+    Alert.alert('Delete record', `Remove ${parcel.trackingNumber}?`, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Remove',
+        text: 'Delete',
         style: 'destructive',
         onPress: async () => {
           await removeParcel(parcel.id);
@@ -59,150 +105,177 @@ export default function ParcelDetailsScreen() {
     ]);
   };
 
+  const currentListType: ParcelListType = parcel.listType ?? 'normal';
+
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-light-surface">
       <StatusBar style="dark" />
-      <ScreenHeader
-        title="Parcel Details"
-        backLabel="Parcels"
-        rightSlot={
-          <Pressable onPress={handleExportRow} accessibilityLabel="Share parcel record">
-            <MaterialIcons name="share" size={20} color="#475569" />
-          </Pressable>
-        }
-      />
+      <ScreenHeader title="Scan Details" backLabel="Table" />
 
       <ScrollView
         className="flex-1"
         contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 32 }}
       >
-        {/* Label Image Access Card — NO inline photo rendered; tap icon to open full-screen viewer */}
-        <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 flex-row items-center justify-between gap-3">
-          <View className="flex-row items-center gap-3 flex-1 min-w-0">
-            <ImageActionIcon
-              parcelId={parcel.id}
-              hasImage={Boolean(parcel.localImageUri || parcel.remoteImagePath)}
-              size="lg"
-            />
-            <View className="flex-1 min-w-0 gap-0.5">
-              <Text className="font-medium text-sm text-light-on-surface">
-                Captured Label Photo
-              </Text>
-              <Text className="font-mono text-xs text-light-on-surface-variant" numberOfLines={1}>
-                {parcel.imageFilename}
-              </Text>
-              <Text className="font-sans text-xs text-light-primary">
-                Tap icon to view full screen · {formatBytes(parcel.imageSizeBytes)}
-              </Text>
-            </View>
-          </View>
-
-          <Pressable
-            onPress={() =>
-              router.push({ pathname: '/viewer/[id]', params: { id: parcel.id } })
-            }
-            className="w-10 h-10 rounded-full bg-emerald-tint items-center justify-center"
-            accessibilityLabel="Open full screen viewer"
-          >
-            <MaterialIcons name="fullscreen" size={22} color="#006C49" />
-          </Pressable>
-        </View>
-
-        {/* Tracking Header & Metadata Card */}
-        <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 gap-4">
+        {/* Tracking Code Card */}
+        <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 gap-3.5">
           <View className="flex-row items-center justify-between">
             <StatusBadge status={parcel.status} syncStatus={parcel.syncStatus} />
             <Text className="font-mono text-xs text-light-on-surface-variant">
-              {parcel.barcodeFormat}
+              {parcel.barcodeFormat === 'QR_CODE' ? 'QR' : parcel.barcodeFormat}
             </Text>
           </View>
 
-          <View className="flex-row items-center justify-between bg-light-surface-container-low rounded-md px-3 py-2.5 border border-light-outline-variant">
+          <View className="flex-row items-center justify-between bg-light-surface-container-low rounded-md px-3 py-2.5 border border-light-outline-variant gap-2">
             <Text className="font-mono-bold text-base text-light-on-surface flex-1" selectable>
               {parcel.trackingNumber}
             </Text>
-            <Pressable onPress={handleCopy} accessibilityLabel="Copy tracking number" className="p-1">
+            <Pressable
+              onPress={() => void handleCopy()}
+              accessibilityLabel="Copy tracking number"
+              className="p-1"
+            >
               <MaterialIcons name="content-copy" size={20} color="#006C49" />
             </Pressable>
           </View>
 
-          {/* Metadata 2x2 Grid */}
-          <View className="gap-3">
-            <View className="flex-row gap-3">
-              <View className="flex-1 gap-0.5">
-                <Text className="font-medium text-xs text-light-on-surface-variant">Courier</Text>
-                <Text className="font-medium text-sm text-light-on-surface">
-                  {parcel.serviceLevel ?? parcel.courier}
-                </Text>
-              </View>
-              <View className="flex-1 gap-0.5">
-                <Text className="font-medium text-xs text-light-on-surface-variant">Timestamp</Text>
-                <Text className="font-sans text-sm text-light-on-surface">
-                  {formatShortDateTime(parcel.scannedAt)}
-                </Text>
-              </View>
-            </View>
-
-            <View className="flex-row gap-3">
-              <View className="flex-1 gap-0.5">
-                <Text className="font-medium text-xs text-light-on-surface-variant">Staff</Text>
-                <Text className="font-sans text-sm text-light-on-surface">
-                  {parcel.staffName} ({parcel.staffCode})
-                </Text>
-              </View>
-              <View className="flex-1 gap-0.5">
-                <Text className="font-medium text-xs text-light-on-surface-variant">Batch</Text>
-                <Text className="font-mono text-sm text-light-on-surface">
-                  {parcel.batchCode}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          <View className="pt-3 border-t border-light-outline-variant gap-1">
-            <Text className="font-medium text-xs text-light-on-surface-variant">
-              Organized Image Path
-            </Text>
+          <View className="flex-row items-center justify-between pt-1">
+            <Text className="font-medium text-xs text-light-on-surface-variant">Date &amp; Time</Text>
             <Text className="font-mono text-xs text-light-on-surface">
-              {parcel.remoteImagePath ?? parcel.imageFilename}
+              {formatDateTime(parcel.scannedAt)}
             </Text>
           </View>
         </View>
 
-        {/* Organize Code & Folder Link */}
+        {/* Table Switcher (Scans vs Refund/Cancel) */}
+        <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg px-4 py-3 flex-row items-center justify-between gap-3">
+          <Text className="font-medium text-xs uppercase tracking-wider text-light-on-surface-variant">
+            Table
+          </Text>
+          <View className="flex-row items-center gap-2">
+            <Pressable
+              disabled={savingList}
+              onPress={() => void handleMoveList('normal')}
+              className={`px-3 py-1.5 rounded-full ${
+                currentListType === 'normal'
+                  ? 'bg-emerald'
+                  : 'bg-light-surface-container-low border border-light-outline-variant'
+              }`}
+            >
+              <Text
+                className={`font-medium text-xs ${
+                  currentListType === 'normal' ? 'text-on-emerald' : 'text-light-on-surface'
+                }`}
+              >
+                Scans
+              </Text>
+            </Pressable>
+            <Pressable
+              disabled={savingList}
+              onPress={() => void handleMoveList('refund')}
+              className={`px-3 py-1.5 rounded-full ${
+                currentListType === 'refund'
+                  ? 'bg-duplicate'
+                  : 'bg-light-surface-container-low border border-light-outline-variant'
+              }`}
+            >
+              <Text
+                className={`font-medium text-xs ${
+                  currentListType === 'refund' ? 'text-white' : 'text-light-on-surface'
+                }`}
+              >
+                Refund/Cancel
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Courier Picker */}
+        <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 gap-3">
+          <Text className="font-medium text-xs uppercase tracking-wider text-light-on-surface-variant">
+            Courier
+          </Text>
+          <View className="flex-row flex-wrap gap-2">
+            {COURIERS.map((c) => {
+              const active = parcel.courier === c;
+              const brand = COURIER_COLORS[c];
+              return (
+                <Pressable
+                  key={c}
+                  disabled={savingCourier}
+                  onPress={() => void handleChangeCourier(c)}
+                  style={{
+                    backgroundColor: active ? brand.bg : brand.tintBg,
+                    borderColor: active ? brand.bg : brand.tintBorder,
+                    borderWidth: 1,
+                  }}
+                  className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-full active:opacity-80"
+                >
+                  {!active ? (
+                    <View
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: 3.5,
+                        backgroundColor: brand.bg,
+                      }}
+                    />
+                  ) : null}
+                  <Text
+                    style={{ color: active ? brand.text : brand.tintText }}
+                    className="font-medium text-xs"
+                  >
+                    {c}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Local Photo Card */}
+        <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 flex-row items-center justify-between gap-3">
+          <View className="flex-row items-center gap-3 flex-1 min-w-0">
+            <View
+              className={`w-11 h-11 rounded-md items-center justify-center ${
+                hasPhoto
+                  ? 'bg-emerald-tint border border-emerald/30'
+                  : 'bg-light-surface-container-low border border-light-outline-variant'
+              }`}
+            >
+              <MaterialIcons
+                name={hasPhoto ? 'image' : 'add-a-photo'}
+                size={22}
+                color={hasPhoto ? '#006C49' : '#64748B'}
+              />
+            </View>
+            <View className="flex-1 min-w-0">
+              <Text className="font-medium text-sm text-light-on-surface">
+                {hasPhoto ? 'Local photo saved' : 'No photo yet'}
+              </Text>
+              <Text className="font-mono text-xs text-light-on-surface-variant" numberOfLines={1}>
+                {hasPhoto ? formatBytes(parcel.imageSizeBytes) : 'Manual capture only'}
+              </Text>
+            </View>
+          </View>
+
+          <Pressable
+            onPress={handlePhotoAction}
+            className="px-3.5 py-2 rounded-md bg-light-primary active:opacity-90"
+          >
+            <Text className="font-medium text-xs text-light-on-primary">
+              {hasPhoto ? 'View Photo' : 'Capture Photo'}
+            </Text>
+          </Pressable>
+        </View>
+
+        {/* Delete Action */}
         <Pressable
-          onPress={() =>
-            router.push({ pathname: '/organizer/[id]', params: { id: parcel.id } })
-          }
-          className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-4 py-3.5 flex-row items-center justify-between active:bg-light-surface-container-low"
+          onPress={handleDelete}
+          className="flex-row items-center justify-center gap-1.5 bg-light-surface-container-lowest border border-light-error/40 px-3 py-3.5 rounded-md active:bg-duplicate-tint"
         >
-          <View className="flex-row items-center gap-2.5">
-            <MaterialIcons name="qr-code-2" size={20} color="#006C49" />
-            <Text className="font-medium text-sm text-light-on-surface">
-              Open Barcode Text &amp; Folder Organizer
-            </Text>
-          </View>
-          <MaterialIcons name="chevron-right" size={20} color="#475569" />
+          <MaterialIcons name="delete" size={18} color="#DC2626" />
+          <Text className="font-medium text-xs text-light-error">Delete</Text>
         </Pressable>
-
-        {/* Actions */}
-        <View className="flex-row gap-3">
-          <Pressable
-            onPress={handleExportRow}
-            className="flex-1 flex-row items-center justify-center gap-1.5 bg-light-primary px-3 py-3.5 rounded-md"
-          >
-            <MaterialIcons name="download" size={18} color="#FFFFFF" />
-            <Text className="font-medium text-xs text-light-on-primary">Export CSV row</Text>
-          </Pressable>
-
-          <Pressable
-            onPress={handleDelete}
-            className="flex-1 flex-row items-center justify-center gap-1.5 bg-light-surface-container-lowest border border-light-outline-variant px-3 py-3.5 rounded-md"
-          >
-            <MaterialIcons name="delete" size={18} color="#DC2626" />
-            <Text className="font-medium text-xs text-light-error">Remove record</Text>
-          </Pressable>
-        </View>
       </ScrollView>
     </SafeAreaView>
   );

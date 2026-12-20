@@ -5,27 +5,47 @@ import {
   BatchRecord,
   buildOrganizedImagePath,
   CourierCode,
-  detectCourierFromTracking,
+  formatDateFolder,
+  formatTimeHms,
+  ParcelListType,
   ParcelRecord,
   ScannerSettings,
+  validateAndDetectPhCourier,
 } from '@scantrack/shared';
 import {
+  clearAllLocalData,
   closeBatchById,
   createBatch,
   deleteParcelById,
   enqueueSyncItem,
   findDuplicateTracking,
   getActiveBatch,
-  insertParcel,
+  getDatabase,
+  insertParcelWithSync,
   listBatches,
   listParcels,
+  updateParcelListType,
+  updateParcelLocalPhoto,
   updateParcelOrganization,
 } from '../lib/sqlite';
 import { playDuplicateAlert, playSuccessBell } from '../lib/sound';
-import { saveOrganizedParcelPhoto } from '../lib/imageStorage';
+import {
+  clearAllLocalPhotos,
+  deleteLocalParcelPhoto,
+  moveOrganizedParcelPhoto,
+  saveOrganizedParcelPhoto,
+} from '../lib/imageStorage';
+import { isSupabaseConfigured } from '../lib/supabase';
 import { useAuthStore } from './useAuthStore';
 import { useNotificationStore } from './useNotificationStore';
-import { useSyncStore } from './useSyncStore';
+import { registerSyncCompleteListener, useSyncStore } from './useSyncStore';
+
+export interface ParcelDisplayMeta {
+  dateKey: string;
+  timeHms: string;
+  trackingLower: string;
+  courierLower: string;
+}
 
 export interface LastScanFeedback {
   type: 'success' | 'duplicate';
@@ -34,25 +54,117 @@ export interface LastScanFeedback {
   timestamp: number;
 }
 
+interface ParcelCounts {
+  totalCount: number;
+  normalCount: number;
+  refundCount: number;
+  verifiedNormalCount: number;
+  verifiedRefundCount: number;
+}
+
+// O(1) module-level indexes shared across Scans and Refund/Cancel tables
+const trackingIndex = new Map<string, ParcelRecord>();
+const parcelByIdIndex = new Map<string, ParcelRecord>();
+const parcelDisplayCache = new WeakMap<ParcelRecord, ParcelDisplayMeta>();
+
+export function getParcelDisplayMeta(parcel: ParcelRecord): ParcelDisplayMeta {
+  const cached = parcelDisplayCache.get(parcel);
+  if (cached) return cached;
+  const meta: ParcelDisplayMeta = {
+    dateKey: formatDateFolder(parcel.scannedAt),
+    timeHms: formatTimeHms(parcel.scannedAt),
+    trackingLower: parcel.trackingNumber.toLowerCase(),
+    courierLower: parcel.courier.toLowerCase(),
+  };
+  parcelDisplayCache.set(parcel, meta);
+  return meta;
+}
+
+function rebuildIndexes(parcels: ParcelRecord[]): ParcelCounts {
+  trackingIndex.clear();
+  parcelByIdIndex.clear();
+
+  let normalCount = 0;
+  let refundCount = 0;
+  let verifiedNormalCount = 0;
+  let verifiedRefundCount = 0;
+
+  for (const parcel of parcels) {
+    parcelByIdIndex.set(parcel.id, parcel);
+    const isRefund = (parcel.listType ?? 'normal') === 'refund';
+    if (isRefund) {
+      refundCount += 1;
+    } else {
+      normalCount += 1;
+    }
+
+    if (parcel.status === 'verified') {
+      if (isRefund) {
+        verifiedRefundCount += 1;
+      } else {
+        verifiedNormalCount += 1;
+      }
+      const key = parcel.trackingNumber.trim();
+      const existing = trackingIndex.get(key);
+      // Keep the earliest scanned verified record per tracking code
+      if (!existing || parcel.scannedAt < existing.scannedAt) {
+        trackingIndex.set(key, parcel);
+      }
+    }
+  }
+
+  return {
+    totalCount: parcels.length,
+    normalCount,
+    refundCount,
+    verifiedNormalCount,
+    verifiedRefundCount,
+  };
+}
+
+function findEarliestVerifiedForTracking(
+  parcels: ParcelRecord[],
+  trackingKey: string
+): ParcelRecord | null {
+  let earliest: ParcelRecord | null = null;
+  for (const p of parcels) {
+    if (p.status === 'verified' && p.trackingNumber.trim() === trackingKey) {
+      if (!earliest || p.scannedAt < earliest.scannedAt) {
+        earliest = p;
+      }
+    }
+  }
+  return earliest;
+}
+
 interface ScannerState {
   parcels: ParcelRecord[];
   batches: BatchRecord[];
   activeBatch: BatchRecord | null;
+  totalCount: number;
+  normalCount: number;
+  refundCount: number;
+  verifiedNormalCount: number;
+  verifiedRefundCount: number;
   selectedParcelIds: string[];
   isPaused: boolean;
+  dropOffMode: boolean;
+  activeListType: ParcelListType;
   torchEnabled: boolean;
   zoomLevel: number;
-  cameraPosition: 'back' | 'front';
   settings: ScannerSettings;
   lastFeedback: LastScanFeedback | null;
   isHydrated: boolean;
 
+  getParcelById: (id: string) => ParcelRecord | null;
   hydrate: () => Promise<void>;
   refreshData: () => Promise<void>;
   togglePause: () => void;
+  toggleDropOffMode: () => void;
+  setActiveListType: (listType: ParcelListType) => void;
+  toggleRefundMode: () => void;
   toggleTorch: () => void;
   cycleZoom: () => void;
-  flipCamera: () => void;
   updateSetting: <K extends keyof ScannerSettings>(key: K, value: ScannerSettings[K]) => void;
   toggleSelectParcel: (id: string) => void;
   selectAllParcels: () => void;
@@ -62,11 +174,18 @@ interface ScannerState {
   processScan: (params: {
     trackingNumber: string;
     barcodeFormat: BarcodeFormat;
-    capturedPhotoPath?: string | null;
-    imageWidth?: number;
-    imageHeight?: number;
-  }) => Promise<LastScanFeedback>;
+    courierOverride?: CourierCode;
+  }) => Promise<LastScanFeedback | null>;
 
+  attachLocalPhoto: (
+    parcelId: string,
+    capturedPhotoPath: string,
+    imageWidth?: number,
+    imageHeight?: number
+  ) => Promise<ParcelRecord | null>;
+
+  moveParcelListType: (id: string, listType: ParcelListType) => Promise<void>;
+  clearAllData: () => Promise<void>;
   createNewBatch: (name: string) => Promise<BatchRecord>;
   closeActiveBatch: () => Promise<void>;
   removeParcel: (id: string) => Promise<void>;
@@ -76,252 +195,52 @@ interface ScannerState {
   ) => Promise<void>;
 }
 
-const SETTINGS_STORAGE_KEY = 'scantrack_scanner_settings_v1';
+const SETTINGS_STORAGE_KEY = 'scantrack_scanner_settings_v2';
 
 const DEFAULT_SETTINGS: ScannerSettings = {
   continuousAutoScan: true,
-  autoCapturePhoto: true,
   blockDuplicates: true,
   successBellEnabled: true,
   duplicateSoundEnabled: true,
   autoTorchLowLight: false,
 };
 
-export const useScannerStore = create<ScannerState>((set, get) => ({
-  parcels: [],
-  batches: [],
-  activeBatch: null,
-  selectedParcelIds: [],
-  isPaused: false,
-  torchEnabled: false,
-  zoomLevel: 1.0,
-  cameraPosition: 'back',
-  settings: DEFAULT_SETTINGS,
-  lastFeedback: null,
-  isHydrated: false,
+let syncListenerRegistered = false;
 
-  hydrate: async () => {
-    try {
-      const saved = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as Partial<ScannerSettings>;
-        set({ settings: { ...DEFAULT_SETTINGS, ...parsed } });
-      }
-    } catch {
-      // Ignore corrupt or unreadable stored settings
-    }
-    await get().refreshData();
-    await useSyncStore.getState().refreshQueue();
-    set({ isHydrated: true });
-  },
+function triggerBackgroundSync(): void {
+  if (isSupabaseConfigured && useSyncStore.getState().isOnline) {
+    void useSyncStore.getState().triggerSyncNow();
+  }
+}
 
-  refreshData: async () => {
-    const [parcels, batches, activeBatch] = await Promise.all([
-      listParcels(),
-      listBatches(),
-      getActiveBatch(),
-    ]);
-    set({ parcels, batches, activeBatch });
-  },
-
-  togglePause: () => set((s) => ({ isPaused: !s.isPaused })),
-  toggleTorch: () => set((s) => ({ torchEnabled: !s.torchEnabled })),
-  cycleZoom: () =>
-    set((s) => ({
-      zoomLevel: s.zoomLevel === 1.0 ? 1.5 : s.zoomLevel === 1.5 ? 2.0 : 1.0,
-    })),
-  flipCamera: () =>
-    set((s) => ({ cameraPosition: s.cameraPosition === 'back' ? 'front' : 'back' })),
-
-  updateSetting: (key, value) => {
-    const nextSettings = { ...get().settings, [key]: value };
-    set({ settings: nextSettings });
-    AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(nextSettings)).catch(() => {});
-  },
-
-  toggleSelectParcel: (id) =>
-    set((s) => ({
-      selectedParcelIds: s.selectedParcelIds.includes(id)
-        ? s.selectedParcelIds.filter((x) => x !== id)
-        : [...s.selectedParcelIds, id],
-    })),
-
-  selectAllParcels: () =>
-    set((s) => ({
-      selectedParcelIds: s.parcels.map((p) => p.id),
-    })),
-
-  clearSelection: () => set({ selectedParcelIds: [] }),
-  clearLastFeedback: () => set({ lastFeedback: null }),
-
-  processScan: async ({
-    trackingNumber,
-    barcodeFormat,
-    capturedPhotoPath,
-    imageWidth = 1600,
-    imageHeight = 1200,
-  }) => {
-    const cleanTracking = trackingNumber.trim();
-    const { settings, activeBatch } = get();
-    const profile = useAuthStore.getState().profile ?? {
-      id: 'personal-device',
-      staffCode: 'PERSONAL',
-      fullName: 'Personal Scanner',
-      hubName: 'Personal Hub',
-    };
-
-    const nowIso = new Date().toISOString();
-    const { courier, serviceLevel } = detectCourierFromTracking(cleanTracking);
-    const batchId = activeBatch?.id ?? 'batch-402';
-    const batchCode = activeBatch?.code ?? '#B-402';
-
-    // Fast SQLite duplicate index lookup
-    const existing = settings.blockDuplicates ? await findDuplicateTracking(cleanTracking) : null;
-
-    if (existing) {
-      await playDuplicateAlert(settings.duplicateSoundEnabled);
-
-      const dupRecord: ParcelRecord = {
-        id: `dup-${Date.now()}`,
-        trackingNumber: cleanTracking,
-        courier,
-        serviceLevel,
-        barcodeFormat,
-        status: 'duplicate',
-        batchId,
-        batchCode,
-        staffId: profile.id,
-        staffName: profile.fullName,
-        staffCode: profile.staffCode,
-        scannedAt: nowIso,
-        localImageUri: existing.localImageUri,
-        remoteImagePath: existing.remoteImagePath,
-        remoteImageUrl: existing.remoteImageUrl,
-        imageFilename: existing.imageFilename,
-        imageSizeBytes: existing.imageSizeBytes,
-        imageWidth: existing.imageWidth,
-        imageHeight: existing.imageHeight,
-        syncStatus: 'synced',
-        duplicateOfId: existing.id,
-        duplicateOriginalTime: existing.scannedAt,
-        duplicateOriginalStaff: existing.staffName,
-      };
-
-      const feedback: LastScanFeedback = {
-        type: 'duplicate',
-        parcel: dupRecord,
-        originalParcel: existing,
-        timestamp: Date.now(),
-      };
-      set({ lastFeedback: feedback });
-      useNotificationStore.getState().notify({
-        type: 'duplicate',
-        title: 'Duplicate Blocked',
-        subtitle: cleanTracking,
-        badge: 'DUP',
-        actionRoute: '/scan-feedback',
-      });
-      return feedback;
+export const useScannerStore = create<ScannerState>((set, get) => {
+  const ensureActiveBatch = async (nowIso: string): Promise<BatchRecord> => {
+    const today = formatDateFolder(nowIso);
+    const existing = get().activeBatch;
+    if (
+      existing &&
+      !(existing.id.startsWith('batch-daily-') && formatDateFolder(existing.startedAt) !== today)
+    ) {
+      return existing;
     }
 
-    // New verified parcel! Organize photo if captured
-    const { filename, fullRelativePath } = buildOrganizedImagePath(cleanTracking, courier, nowIso);
-    let localImageUri: string | null = null;
-    let imageSizeBytes = 0;
-
-    if (capturedPhotoPath && settings.autoCapturePhoto) {
-      try {
-        const saved = await saveOrganizedParcelPhoto(
-          capturedPhotoPath,
-          cleanTracking,
-          courier,
-          nowIso
-        );
-        localImageUri = saved.localUri;
-        imageSizeBytes = saved.sizeBytes;
-      } catch {
-        // Proceed saving record even if camera photo move fails
-      }
-    }
-
-    const parcelId = `pcl-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    const newParcel: ParcelRecord = {
-      id: parcelId,
-      trackingNumber: cleanTracking,
-      courier,
-      serviceLevel,
-      barcodeFormat,
-      status: 'verified',
-      batchId,
-      batchCode,
-      staffId: profile.id,
-      staffName: profile.fullName,
-      staffCode: profile.staffCode,
-      scannedAt: nowIso,
-      localImageUri,
-      remoteImagePath: fullRelativePath,
-      remoteImageUrl: null,
-      imageFilename: filename,
-      imageSizeBytes,
-      imageWidth,
-      imageHeight,
-      syncStatus: 'pending',
-    };
-
-    await insertParcel(newParcel);
-    await enqueueSyncItem({
-      id: `sq-${parcelId}`,
-      parcelId,
-      trackingNumber: cleanTracking,
-      operation: 'upsert_parcel',
-      payloadJson: JSON.stringify({ parcelId, trackingNumber: cleanTracking }),
-      status: 'queued',
-      retryCount: 0,
-      lastError: null,
-      sizeBytes: 256,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
-
-    await playSuccessBell(settings.successBellEnabled);
-    await get().refreshData();
-    await useSyncStore.getState().refreshQueue();
-
-    const feedback: LastScanFeedback = {
-      type: 'success',
-      parcel: newParcel,
-      timestamp: Date.now(),
-    };
-    set({ lastFeedback: feedback });
-    useNotificationStore.getState().notify({
-      type: 'success',
-      title: `${courier} Scanned`,
-      subtitle: cleanTracking,
-      badge: barcodeFormat,
-      actionRoute: `/parcel/${parcelId}`,
-    });
-    return feedback;
-  },
-
-  createNewBatch: async (name: string) => {
     const profile = useAuthStore.getState().profile;
-    const nextNum = 403 + get().batches.length;
-    const nowIso = new Date().toISOString();
     const batch: BatchRecord = {
-      id: `batch-${Date.now()}`,
-      code: `#B-${nextNum}`,
-      name: name.trim() || `Warehouse Sort ${nextNum}`,
+      id: `batch-daily-${today}-${Date.now().toString(36)}`,
+      code: `#${today}`,
+      name: today,
       status: 'active',
       startedAt: nowIso,
       closedAt: null,
       staffId: profile?.id ?? 'personal-device',
-      staffName: profile?.fullName ?? 'Personal Scanner',
-      hubName: profile?.hubName ?? 'Personal Hub',
+      staffName: profile?.fullName ?? 'Personal',
+      hubName: profile?.hubName ?? 'Device',
       parcelCount: 0,
       duplicateCount: 0,
       imageCount: 0,
       synced: false,
     };
+
     await createBatch(batch);
     await enqueueSyncItem({
       id: `sq-${batch.id}`,
@@ -332,110 +251,702 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
       status: 'queued',
       retryCount: 0,
       lastError: null,
-      sizeBytes: 512,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
-    await get().refreshData();
-    await useSyncStore.getState().refreshQueue();
-    useNotificationStore.getState().notify({
-      type: 'info',
-      title: 'Batch Started',
-      subtitle: `${batch.code} · ${batch.name}`,
-      badge: 'BATCH',
-    });
-    return batch;
-  },
-
-  closeActiveBatch: async () => {
-    const active = get().activeBatch;
-    if (!active) return;
-    await closeBatchById(active.id);
-    const nowIso = new Date().toISOString();
-    await enqueueSyncItem({
-      id: `sq-close-${active.id}`,
-      parcelId: active.id,
-      trackingNumber: active.code,
-      operation: 'upsert_batch',
-      payloadJson: JSON.stringify({ batchId: active.id }),
-      status: 'queued',
-      retryCount: 0,
-      lastError: null,
-      sizeBytes: 512,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
-    await get().refreshData();
-    await useSyncStore.getState().refreshQueue();
-    useNotificationStore.getState().notify({
-      type: 'info',
-      title: 'Batch Closed',
-      subtitle: active.code,
-      badge: 'DONE',
-    });
-  },
-
-  removeParcel: async (id: string) => {
-    const target = get().parcels.find((p) => p.id === id);
-    await deleteParcelById(id);
-    if (target && target.syncStatus === 'synced') {
-      const nowIso = new Date().toISOString();
-      await enqueueSyncItem({
-        id: `sq-del-${id}`,
-        parcelId: id,
-        trackingNumber: target.trackingNumber,
-        operation: 'delete_parcel',
-        payloadJson: JSON.stringify({ parcelId: id, remoteImagePath: target.remoteImagePath }),
-        status: 'queued',
-        retryCount: 0,
-        lastError: null,
-        sizeBytes: 0,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
-    }
-    await get().refreshData();
-    await useSyncStore.getState().refreshQueue();
-    if (target) {
-      useNotificationStore.getState().notify({
-        type: 'info',
-        title: 'Record Deleted',
-        subtitle: target.trackingNumber,
-      });
-    }
-  },
-
-  organizeParcel: async (id, updates) => {
-    const parcel = get().parcels.find((p) => p.id === id);
-    const scannedAt = parcel?.scannedAt ?? new Date().toISOString();
-    const { filename, fullRelativePath } = buildOrganizedImagePath(
-      updates.trackingNumber,
-      updates.courier,
-      scannedAt
-    );
-
-    await updateParcelOrganization(id, {
-      courier: updates.courier,
-      batchCode: updates.batchCode,
-      trackingNumber: updates.trackingNumber,
-      imageFilename: filename,
-      remoteImagePath: fullRelativePath,
-    });
-    const nowIso = new Date().toISOString();
-    await enqueueSyncItem({
-      id: `sq-${id}`,
-      parcelId: id,
-      trackingNumber: updates.trackingNumber,
-      operation: 'upsert_parcel',
-      payloadJson: JSON.stringify({ parcelId: id, trackingNumber: updates.trackingNumber }),
-      status: 'queued',
-      retryCount: 0,
-      lastError: null,
       sizeBytes: 256,
       createdAt: nowIso,
       updatedAt: nowIso,
     });
-    await get().refreshData();
-    await useSyncStore.getState().refreshQueue();
-  },
-}));
+    set((s) => ({
+      activeBatch: batch,
+      batches: [
+        batch,
+        ...s.batches.map((b) =>
+          b.status === 'active'
+            ? { ...b, status: 'closed' as const, closedAt: nowIso }
+            : b
+        ),
+      ],
+    }));
+    useSyncStore.getState().recordEnqueuedItem(256);
+    return batch;
+  };
+
+  return {
+    parcels: [],
+    batches: [],
+    activeBatch: null,
+    totalCount: 0,
+    normalCount: 0,
+    refundCount: 0,
+    verifiedNormalCount: 0,
+    verifiedRefundCount: 0,
+    selectedParcelIds: [],
+    isPaused: false,
+    dropOffMode: false,
+    activeListType: 'normal',
+    torchEnabled: false,
+    zoomLevel: 1.0,
+    settings: DEFAULT_SETTINGS,
+    lastFeedback: null,
+    isHydrated: false,
+
+    getParcelById: (id) => parcelByIdIndex.get(id) ?? null,
+
+    hydrate: async () => {
+      if (!syncListenerRegistered) {
+        syncListenerRegistered = true;
+        registerSyncCompleteListener(() => {
+          void get().refreshData().catch(() => {});
+        });
+      }
+
+      try {
+        try {
+          const saved = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
+          if (saved) {
+            const parsed = JSON.parse(saved) as Partial<ScannerSettings>;
+            set({ settings: { ...DEFAULT_SETTINGS, ...parsed } });
+          }
+        } catch {
+          // Ignore corrupt or unreadable stored settings
+        }
+        await get().refreshData();
+        await useSyncStore.getState().refreshQueueStats();
+      } catch (err) {
+        console.warn('[ScanTrack] Hydration error:', err);
+      } finally {
+        set({ isHydrated: true });
+      }
+
+      if (useSyncStore.getState().pendingCount > 0) {
+        triggerBackgroundSync();
+      }
+    },
+
+    refreshData: async () => {
+      await getDatabase();
+      const [parcels, batches, activeBatch] = await Promise.all([
+        listParcels(),
+        listBatches(),
+        getActiveBatch(),
+      ]);
+      const counts = rebuildIndexes(parcels);
+      set({ parcels, batches, activeBatch, ...counts });
+    },
+
+    togglePause: () => set((s) => ({ isPaused: !s.isPaused })),
+    toggleDropOffMode: () => set((s) => ({ dropOffMode: !s.dropOffMode })),
+    setActiveListType: (listType) => set({ activeListType: listType }),
+    toggleRefundMode: () =>
+      set((s) => ({
+        activeListType: s.activeListType === 'refund' ? 'normal' : 'refund',
+      })),
+    toggleTorch: () => set((s) => ({ torchEnabled: !s.torchEnabled })),
+    cycleZoom: () =>
+      set((s) => ({
+        zoomLevel: s.zoomLevel === 1.0 ? 1.5 : s.zoomLevel === 1.5 ? 2.0 : 1.0,
+      })),
+
+    updateSetting: (key, value) => {
+      const nextSettings = { ...get().settings, [key]: value };
+      set({ settings: nextSettings });
+      AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(nextSettings)).catch(() => {});
+    },
+
+    toggleSelectParcel: (id) =>
+      set((s) => ({
+        selectedParcelIds: s.selectedParcelIds.includes(id)
+          ? s.selectedParcelIds.filter((x) => x !== id)
+          : [...s.selectedParcelIds, id],
+      })),
+
+    selectAllParcels: () =>
+      set((s) => ({
+        selectedParcelIds: s.parcels.map((p) => p.id),
+      })),
+
+    clearSelection: () => set({ selectedParcelIds: [] }),
+    clearLastFeedback: () => set({ lastFeedback: null }),
+
+    processScan: async ({ trackingNumber, barcodeFormat, courierOverride }) => {
+      const { settings, dropOffMode, activeListType } = get();
+      const match = validateAndDetectPhCourier(trackingNumber, { dropOffMode });
+      const resolvedCourier = courierOverride ?? match.courier;
+      if (!match.valid || !resolvedCourier) {
+        return null;
+      }
+
+      const cleanTracking = match.normalizedCode;
+      const profile = useAuthStore.getState().profile ?? {
+        id: 'personal-device',
+        staffCode: 'DEVICE',
+        fullName: 'Personal',
+        hubName: 'Device',
+      };
+
+      const nowIso = new Date().toISOString();
+      const batch = await ensureActiveBatch(nowIso);
+      const batchId = batch.id;
+      const batchCode = batch.code;
+
+      // Shared cross-table duplicate check across BOTH Scans and Refund/Cancel
+      const existing = settings.blockDuplicates
+        ? get().isHydrated
+          ? trackingIndex.get(cleanTracking) ?? null
+          : await findDuplicateTracking(cleanTracking)
+        : null;
+
+      if (existing) {
+        // Fire non-blocking for zero scan latency
+        void playDuplicateAlert(settings.duplicateSoundEnabled);
+
+        const existingList = existing.listType ?? 'normal';
+        const existingInOtherList = existingList !== activeListType;
+        const existingListLabel = existingList === 'refund' ? 'Refund/Cancel' : 'Scans';
+
+        const dupRecord: ParcelRecord = {
+          id: `dup-${Date.now()}`,
+          trackingNumber: cleanTracking,
+          courier: existing.courier,
+          serviceLevel: existing.serviceLevel ?? existing.courier,
+          barcodeFormat,
+          status: 'duplicate',
+          listType: activeListType,
+          batchId,
+          batchCode,
+          staffId: profile.id,
+          staffName: profile.fullName,
+          staffCode: profile.staffCode,
+          scannedAt: nowIso,
+          localImageUri: existing.localImageUri,
+          remoteImagePath: existing.remoteImagePath,
+          remoteImageUrl: null,
+          imageFilename: existing.imageFilename,
+          imageSizeBytes: existing.imageSizeBytes,
+          imageWidth: existing.imageWidth,
+          imageHeight: existing.imageHeight,
+          syncStatus: 'synced',
+          duplicateOfId: existing.id,
+          duplicateOriginalTime: existing.scannedAt,
+          duplicateOriginalStaff: existing.staffName,
+        };
+
+        const feedback: LastScanFeedback = {
+          type: 'duplicate',
+          parcel: dupRecord,
+          originalParcel: existing,
+          timestamp: Date.now(),
+        };
+        set({ lastFeedback: feedback });
+        useNotificationStore.getState().notify({
+          type: 'duplicate',
+          title: existingInOtherList
+            ? `Duplicate (in ${existingListLabel})`
+            : 'Duplicate Skipped',
+          subtitle: cleanTracking,
+          badge: existingInOtherList && existingList === 'refund' ? 'REF DUP' : 'DUP',
+          actionRoute: '/scan-feedback',
+        });
+        return feedback;
+      }
+
+      // Text-only automatic scan — photos are ONLY saved when user manually taps Capture
+      const { filename, fullRelativePath } = buildOrganizedImagePath(
+        cleanTracking,
+        resolvedCourier,
+        nowIso
+      );
+
+      const parcelId = `pcl-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const newParcel: ParcelRecord = {
+        id: parcelId,
+        trackingNumber: cleanTracking,
+        courier: resolvedCourier,
+        serviceLevel: resolvedCourier,
+        barcodeFormat,
+        status: 'verified',
+        listType: activeListType,
+        batchId,
+        batchCode,
+        staffId: profile.id,
+        staffName: profile.fullName,
+        staffCode: profile.staffCode,
+        scannedAt: nowIso,
+        localImageUri: null,
+        remoteImagePath: fullRelativePath,
+        remoteImageUrl: null,
+        imageFilename: filename,
+        imageSizeBytes: 0,
+        imageWidth: 0,
+        imageHeight: 0,
+        syncStatus: 'pending',
+      };
+
+      const syncItem = {
+        id: `sq-${parcelId}`,
+        parcelId,
+        trackingNumber: cleanTracking,
+        operation: 'upsert_parcel' as const,
+        payloadJson: JSON.stringify({
+          parcelId,
+          trackingNumber: cleanTracking,
+          listType: activeListType,
+        }),
+        status: 'queued' as const,
+        retryCount: 0,
+        lastError: null,
+        sizeBytes: 256,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      // Single atomic WAL commit (parcel + batch counter + sync_queue)
+      await insertParcelWithSync(newParcel, syncItem);
+      // Fire immediately and non-blocking right after persistence for fast-paced scanning
+      void playSuccessBell(settings.successBellEnabled);
+
+      // Update O(1) in-memory indexes & store incrementally (zero full table reload)
+      parcelByIdIndex.set(parcelId, newParcel);
+      if (!trackingIndex.has(cleanTracking)) {
+        trackingIndex.set(cleanTracking, newParcel);
+      }
+
+      const feedback: LastScanFeedback = {
+        type: 'success',
+        parcel: newParcel,
+        timestamp: Date.now(),
+      };
+      const isRefund = activeListType === 'refund';
+      set((s) => ({
+        parcels: [newParcel, ...s.parcels],
+        totalCount: s.totalCount + 1,
+        normalCount: s.normalCount + (isRefund ? 0 : 1),
+        refundCount: s.refundCount + (isRefund ? 1 : 0),
+        verifiedNormalCount: s.verifiedNormalCount + (isRefund ? 0 : 1),
+        verifiedRefundCount: s.verifiedRefundCount + (isRefund ? 1 : 0),
+        activeBatch:
+          s.activeBatch && s.activeBatch.id === batchId
+            ? { ...s.activeBatch, parcelCount: s.activeBatch.parcelCount + 1 }
+            : s.activeBatch,
+        batches: s.batches.map((b) =>
+          b.id === batchId ? { ...b, parcelCount: b.parcelCount + 1 } : b
+        ),
+        lastFeedback: feedback,
+      }));
+      useSyncStore.getState().recordEnqueuedItem(syncItem.sizeBytes);
+      triggerBackgroundSync();
+
+      useNotificationStore.getState().notify({
+        type: 'success',
+        title: isRefund ? `Refund · ${resolvedCourier}` : resolvedCourier,
+        subtitle: cleanTracking,
+        badge: isRefund ? 'REF' : barcodeFormat === 'QR_CODE' ? 'QR' : 'BAR',
+        actionRoute: `/parcel/${parcelId}`,
+      });
+      return feedback;
+    },
+
+    attachLocalPhoto: async (parcelId, capturedPhotoPath, imageWidth = 1600, imageHeight = 1200) => {
+      const target = parcelByIdIndex.get(parcelId) ?? get().parcels.find((p) => p.id === parcelId);
+      if (!target) return null;
+
+      const saved = await saveOrganizedParcelPhoto(
+        capturedPhotoPath,
+        target.trackingNumber,
+        target.courier,
+        target.scannedAt
+      );
+
+      await updateParcelLocalPhoto(parcelId, {
+        localImageUri: saved.localUri,
+        imageSizeBytes: saved.sizeBytes,
+        imageWidth,
+        imageHeight,
+        imageFilename: saved.filename,
+        remoteImagePath: saved.relativePath,
+      });
+
+      const updated: ParcelRecord = {
+        ...target,
+        localImageUri: saved.localUri,
+        imageSizeBytes: saved.sizeBytes,
+        imageWidth,
+        imageHeight,
+        imageFilename: saved.filename,
+        remoteImagePath: saved.relativePath,
+      };
+      parcelByIdIndex.set(parcelId, updated);
+      const trackingKey = updated.trackingNumber.trim();
+      if (trackingIndex.get(trackingKey)?.id === parcelId) {
+        trackingIndex.set(trackingKey, updated);
+      }
+
+      set((s) => {
+        const currentFeedback = s.lastFeedback;
+        const nextFeedback =
+          currentFeedback && currentFeedback.parcel.id === parcelId
+            ? {
+                ...currentFeedback,
+                parcel: updated,
+                timestamp: Date.now(),
+              }
+            : currentFeedback && currentFeedback.originalParcel?.id === parcelId
+            ? {
+                ...currentFeedback,
+                originalParcel: updated,
+              }
+            : currentFeedback;
+        return {
+          parcels: s.parcels.map((p) => (p.id === parcelId ? updated : p)),
+          lastFeedback: nextFeedback,
+        };
+      });
+
+      useNotificationStore.getState().notify({
+        type: 'success',
+        title: 'Photo Saved Locally',
+        subtitle: target.trackingNumber,
+        badge: 'JPG',
+        actionRoute: `/viewer/${parcelId}`,
+      });
+
+      return updated;
+    },
+
+    moveParcelListType: async (id, listType) => {
+      const parcel = parcelByIdIndex.get(id) ?? get().parcels.find((p) => p.id === id);
+      if (!parcel || (parcel.listType ?? 'normal') === listType) return;
+
+      await updateParcelListType(id, listType);
+      const nowIso = new Date().toISOString();
+      await enqueueSyncItem({
+        id: `sq-${id}`,
+        parcelId: id,
+        trackingNumber: parcel.trackingNumber,
+        operation: 'upsert_parcel',
+        payloadJson: JSON.stringify({
+          parcelId: id,
+          trackingNumber: parcel.trackingNumber,
+          listType,
+        }),
+        status: 'queued',
+        retryCount: 0,
+        lastError: null,
+        sizeBytes: 256,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      const updated: ParcelRecord = { ...parcel, listType, syncStatus: 'pending' };
+      parcelByIdIndex.set(id, updated);
+      const trackingKey = updated.trackingNumber.trim();
+      if (trackingIndex.get(trackingKey)?.id === id) {
+        trackingIndex.set(trackingKey, updated);
+      }
+
+      const movingToRefund = listType === 'refund';
+      const isVerified = parcel.status === 'verified';
+      set((s) => ({
+        parcels: s.parcels.map((p) => (p.id === id ? updated : p)),
+        normalCount: Math.max(0, s.normalCount + (movingToRefund ? -1 : 1)),
+        refundCount: Math.max(0, s.refundCount + (movingToRefund ? 1 : -1)),
+        verifiedNormalCount: Math.max(
+          0,
+          s.verifiedNormalCount + (isVerified ? (movingToRefund ? -1 : 1) : 0)
+        ),
+        verifiedRefundCount: Math.max(
+          0,
+          s.verifiedRefundCount + (isVerified ? (movingToRefund ? 1 : -1) : 0)
+        ),
+      }));
+      useSyncStore.getState().recordEnqueuedItem(256);
+      triggerBackgroundSync();
+
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: listType === 'refund' ? 'Moved to Refund/Cancel' : 'Moved to Scans',
+        subtitle: parcel.trackingNumber,
+        badge: listType === 'refund' ? 'REF' : 'LIST',
+      });
+    },
+
+    clearAllData: async () => {
+      await clearAllLocalPhotos();
+      await clearAllLocalData();
+      trackingIndex.clear();
+      parcelByIdIndex.clear();
+      set({
+        parcels: [],
+        batches: [],
+        activeBatch: null,
+        totalCount: 0,
+        normalCount: 0,
+        refundCount: 0,
+        verifiedNormalCount: 0,
+        verifiedRefundCount: 0,
+        selectedParcelIds: [],
+        lastFeedback: null,
+      });
+      await useSyncStore.getState().refreshQueueStats();
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: 'App Data Cleared',
+        subtitle: 'Fresh scan table ready',
+        badge: 'RESET',
+      });
+    },
+
+    createNewBatch: async (name: string) => {
+      const profile = useAuthStore.getState().profile;
+      const nowIso = new Date().toISOString();
+      const today = formatDateFolder(nowIso);
+      const batch: BatchRecord = {
+        id: `batch-${Date.now()}`,
+        code: `#${today}`,
+        name: name.trim() || today,
+        status: 'active',
+        startedAt: nowIso,
+        closedAt: null,
+        staffId: profile?.id ?? 'personal-device',
+        staffName: profile?.fullName ?? 'Personal',
+        hubName: profile?.hubName ?? 'Device',
+        parcelCount: 0,
+        duplicateCount: 0,
+        imageCount: 0,
+        synced: false,
+      };
+      await createBatch(batch);
+      await enqueueSyncItem({
+        id: `sq-${batch.id}`,
+        parcelId: batch.id,
+        trackingNumber: batch.code,
+        operation: 'upsert_batch',
+        payloadJson: JSON.stringify({ batchId: batch.id }),
+        status: 'queued',
+        retryCount: 0,
+        lastError: null,
+        sizeBytes: 256,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      await get().refreshData();
+      await useSyncStore.getState().refreshQueueStats();
+      triggerBackgroundSync();
+      return batch;
+    },
+
+    closeActiveBatch: async () => {
+      const active = get().activeBatch;
+      if (!active) return;
+      await closeBatchById(active.id);
+      const nowIso = new Date().toISOString();
+      await enqueueSyncItem({
+        id: `sq-close-${active.id}`,
+        parcelId: active.id,
+        trackingNumber: active.code,
+        operation: 'upsert_batch',
+        payloadJson: JSON.stringify({ batchId: active.id }),
+        status: 'queued',
+        retryCount: 0,
+        lastError: null,
+        sizeBytes: 256,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      await get().refreshData();
+      await useSyncStore.getState().refreshQueueStats();
+      triggerBackgroundSync();
+    },
+
+    removeParcel: async (id: string) => {
+      const target = parcelByIdIndex.get(id) ?? get().parcels.find((p) => p.id === id);
+      await deleteLocalParcelPhoto(target?.localImageUri);
+      await deleteParcelById(id);
+      if (target && target.syncStatus === 'synced') {
+        const nowIso = new Date().toISOString();
+        await enqueueSyncItem({
+          id: `sq-del-${id}`,
+          parcelId: id,
+          trackingNumber: target.trackingNumber,
+          operation: 'delete_parcel',
+          payloadJson: JSON.stringify({ parcelId: id }),
+          status: 'queued',
+          retryCount: 0,
+          lastError: null,
+          sizeBytes: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+
+      const nextParcels = get().parcels.filter((p) => p.id !== id);
+      parcelByIdIndex.delete(id);
+      if (target) {
+        const key = target.trackingNumber.trim();
+        if (trackingIndex.get(key)?.id === id) {
+          const replacement = findEarliestVerifiedForTracking(nextParcels, key);
+          if (replacement) {
+            trackingIndex.set(key, replacement);
+          } else {
+            trackingIndex.delete(key);
+          }
+        }
+      }
+
+      const isRefund = target ? (target.listType ?? 'normal') === 'refund' : false;
+      const isVerified = target?.status === 'verified';
+      const isDuplicate = target?.status === 'duplicate';
+      set((s) => ({
+        parcels: nextParcels,
+        totalCount: target ? Math.max(0, s.totalCount - 1) : s.totalCount,
+        normalCount: target && !isRefund ? Math.max(0, s.normalCount - 1) : s.normalCount,
+        refundCount: target && isRefund ? Math.max(0, s.refundCount - 1) : s.refundCount,
+        verifiedNormalCount:
+          target && isVerified && !isRefund
+            ? Math.max(0, s.verifiedNormalCount - 1)
+            : s.verifiedNormalCount,
+        verifiedRefundCount:
+          target && isVerified && isRefund
+            ? Math.max(0, s.verifiedRefundCount - 1)
+            : s.verifiedRefundCount,
+        activeBatch:
+          target && s.activeBatch && s.activeBatch.id === target.batchId
+            ? {
+                ...s.activeBatch,
+                parcelCount: isDuplicate
+                  ? s.activeBatch.parcelCount
+                  : Math.max(0, s.activeBatch.parcelCount - 1),
+                duplicateCount: isDuplicate
+                  ? Math.max(0, s.activeBatch.duplicateCount - 1)
+                  : s.activeBatch.duplicateCount,
+              }
+            : s.activeBatch,
+        batches: target
+          ? s.batches.map((b) =>
+              b.id === target.batchId
+                ? {
+                    ...b,
+                    parcelCount: isDuplicate
+                      ? b.parcelCount
+                      : Math.max(0, b.parcelCount - 1),
+                    duplicateCount: isDuplicate
+                      ? Math.max(0, b.duplicateCount - 1)
+                      : b.duplicateCount,
+                  }
+                : b
+            )
+          : s.batches,
+        selectedParcelIds: s.selectedParcelIds.includes(id)
+          ? s.selectedParcelIds.filter((x) => x !== id)
+          : s.selectedParcelIds,
+        lastFeedback: s.lastFeedback?.parcel.id === id ? null : s.lastFeedback,
+      }));
+      await useSyncStore.getState().refreshQueueStats();
+      if (target && target.syncStatus === 'synced') {
+        triggerBackgroundSync();
+      }
+      if (target) {
+        useNotificationStore.getState().notify({
+          type: 'info',
+          title: 'Deleted',
+          subtitle: target.trackingNumber,
+        });
+      }
+    },
+
+    organizeParcel: async (id, updates) => {
+      const parcel = parcelByIdIndex.get(id) ?? get().parcels.find((p) => p.id === id);
+      const scannedAt = parcel?.scannedAt ?? new Date().toISOString();
+      const { filename, fullRelativePath } = buildOrganizedImagePath(
+        updates.trackingNumber,
+        updates.courier,
+        scannedAt
+      );
+
+      let nextLocalImageUri: string | null | undefined = undefined;
+      if (parcel?.localImageUri) {
+        try {
+          const moved = await moveOrganizedParcelPhoto(
+            parcel.localImageUri,
+            updates.trackingNumber,
+            updates.courier,
+            scannedAt
+          );
+          nextLocalImageUri = moved.localUri;
+        } catch {
+          // Keep existing local URI if file move fails
+        }
+      }
+
+      await updateParcelOrganization(id, {
+        courier: updates.courier,
+        batchCode: updates.batchCode,
+        trackingNumber: updates.trackingNumber,
+        imageFilename: filename,
+        remoteImagePath: fullRelativePath,
+        localImageUri: nextLocalImageUri,
+      });
+      const nowIso = new Date().toISOString();
+      await enqueueSyncItem({
+        id: `sq-${id}`,
+        parcelId: id,
+        trackingNumber: updates.trackingNumber,
+        operation: 'upsert_parcel',
+        payloadJson: JSON.stringify({ parcelId: id, trackingNumber: updates.trackingNumber }),
+        status: 'queued',
+        retryCount: 0,
+        lastError: null,
+        sizeBytes: 256,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      if (parcel) {
+        const updated: ParcelRecord = {
+          ...parcel,
+          courier: updates.courier,
+          batchCode: updates.batchCode,
+          trackingNumber: updates.trackingNumber,
+          imageFilename: filename,
+          remoteImagePath: fullRelativePath,
+          localImageUri: nextLocalImageUri ?? parcel.localImageUri,
+          syncStatus: 'pending',
+        };
+        const nextParcels = get().parcels.map((p) => (p.id === id ? updated : p));
+        parcelByIdIndex.set(id, updated);
+
+        const oldKey = parcel.trackingNumber.trim();
+        const newKey = updated.trackingNumber.trim();
+        if (oldKey !== newKey) {
+          if (trackingIndex.get(oldKey)?.id === id) {
+            const replacement = findEarliestVerifiedForTracking(nextParcels, oldKey);
+            if (replacement) {
+              trackingIndex.set(oldKey, replacement);
+            } else {
+              trackingIndex.delete(oldKey);
+            }
+          }
+        }
+        if (updated.status === 'verified') {
+          const existingNew = trackingIndex.get(newKey);
+          if (!existingNew || existingNew.id === id || updated.scannedAt < existingNew.scannedAt) {
+            trackingIndex.set(newKey, updated);
+          }
+        }
+
+        set((s) => ({
+          parcels: nextParcels,
+          lastFeedback:
+            s.lastFeedback && s.lastFeedback.parcel.id === id
+              ? { ...s.lastFeedback, parcel: updated }
+              : s.lastFeedback && s.lastFeedback.originalParcel?.id === id
+              ? { ...s.lastFeedback, originalParcel: updated }
+              : s.lastFeedback,
+        }));
+      } else {
+        await get().refreshData();
+      }
+      useSyncStore.getState().recordEnqueuedItem(256);
+      triggerBackgroundSync();
+    },
+  };
+});

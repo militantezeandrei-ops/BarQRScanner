@@ -3,88 +3,159 @@ import type {
   BarcodeFormat,
   BatchRecord,
   CourierCode,
+  ParcelListType,
   ParcelRecord,
   ParcelStatus,
   SyncQueueItem,
   SyncStatus,
 } from '@scantrack/shared';
-import { isSupabaseConfigured } from './supabase';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
+let dbInitPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+let txQueue: Promise<void> = Promise.resolve();
+
+async function runSerializedTransaction(
+  db: SQLite.SQLiteDatabase,
+  fn: () => Promise<void>
+): Promise<void> {
+  const prev = txQueue;
+  let release!: () => void;
+  txQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await prev;
+  try {
+    await db.withTransactionAsync(fn);
+  } finally {
+    release();
+  }
+}
 
 export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (dbInstance) return dbInstance;
-  const db = await SQLite.openDatabaseAsync('scantrack.db');
-  await db.execAsync(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA foreign_keys = ON;
+  if (dbInitPromise) return dbInitPromise;
 
-    CREATE TABLE IF NOT EXISTS batches (
-      id TEXT PRIMARY KEY NOT NULL,
-      code TEXT NOT NULL,
-      name TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'active',
-      started_at TEXT NOT NULL,
-      closed_at TEXT,
-      staff_id TEXT NOT NULL,
-      staff_name TEXT NOT NULL,
-      hub_name TEXT NOT NULL,
-      parcel_count INTEGER NOT NULL DEFAULT 0,
-      duplicate_count INTEGER NOT NULL DEFAULT 0,
-      image_count INTEGER NOT NULL DEFAULT 0,
-      synced INTEGER NOT NULL DEFAULT 0
-    );
+  dbInitPromise = (async () => {
+    const db = await SQLite.openDatabaseAsync('scantrack.db');
 
-    CREATE TABLE IF NOT EXISTS parcels (
-      id TEXT PRIMARY KEY NOT NULL,
-      tracking_number TEXT NOT NULL,
-      courier TEXT NOT NULL,
-      service_level TEXT,
-      barcode_format TEXT NOT NULL DEFAULT 'CODE-128',
-      status TEXT NOT NULL DEFAULT 'verified',
-      batch_id TEXT NOT NULL,
-      batch_code TEXT NOT NULL,
-      staff_id TEXT NOT NULL,
-      staff_name TEXT NOT NULL,
-      staff_code TEXT NOT NULL,
-      scanned_at TEXT NOT NULL,
-      local_image_uri TEXT,
-      remote_image_path TEXT,
-      remote_image_url TEXT,
-      image_filename TEXT NOT NULL,
-      image_size_bytes INTEGER NOT NULL DEFAULT 0,
-      image_width INTEGER NOT NULL DEFAULT 0,
-      image_height INTEGER NOT NULL DEFAULT 0,
-      sync_status TEXT NOT NULL DEFAULT 'pending',
-      duplicate_of_id TEXT,
-      duplicate_original_time TEXT,
-      duplicate_original_staff TEXT
-    );
+    try {
+      await db.execAsync('PRAGMA journal_mode = WAL;');
+    } catch {
+      // Safe fallback on devices/filesystems that reject WAL mode
+    }
 
-    CREATE INDEX IF NOT EXISTS idx_parcels_tracking ON parcels(tracking_number);
-    CREATE INDEX IF NOT EXISTS idx_parcels_batch ON parcels(batch_id);
-    CREATE INDEX IF NOT EXISTS idx_parcels_scanned_at ON parcels(scanned_at DESC);
+    try {
+      await db.execAsync(`
+        PRAGMA synchronous = NORMAL;
+        PRAGMA temp_store = MEMORY;
+        PRAGMA cache_size = -8000;
+      `);
+    } catch {
+      // Safe fallback on devices/filesystems that reject tuning PRAGMAs
+    }
 
-    CREATE TABLE IF NOT EXISTS sync_queue (
-      id TEXT PRIMARY KEY NOT NULL,
-      parcel_id TEXT NOT NULL,
-      tracking_number TEXT NOT NULL,
-      operation TEXT NOT NULL,
-      payload_json TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'queued',
-      retry_count INTEGER NOT NULL DEFAULT 0,
-      last_error TEXT,
-      size_bytes INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
+    await db.execAsync(`
+      PRAGMA foreign_keys = ON;
 
-    CREATE INDEX IF NOT EXISTS idx_sync_queue_status ON sync_queue(status, created_at ASC);
-  `);
+      CREATE TABLE IF NOT EXISTS batches (
+        id TEXT PRIMARY KEY NOT NULL,
+        code TEXT NOT NULL,
+        name TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        started_at TEXT NOT NULL,
+        closed_at TEXT,
+        staff_id TEXT NOT NULL,
+        staff_name TEXT NOT NULL,
+        hub_name TEXT NOT NULL,
+        parcel_count INTEGER NOT NULL DEFAULT 0,
+        duplicate_count INTEGER NOT NULL DEFAULT 0,
+        image_count INTEGER NOT NULL DEFAULT 0,
+        synced INTEGER NOT NULL DEFAULT 0
+      );
 
-  dbInstance = db;
-  await seedInitialDataIfEmpty(db);
-  return db;
+      CREATE TABLE IF NOT EXISTS parcels (
+        id TEXT PRIMARY KEY NOT NULL,
+        tracking_number TEXT NOT NULL,
+        courier TEXT NOT NULL,
+        service_level TEXT,
+        barcode_format TEXT NOT NULL DEFAULT 'CODE-128',
+        status TEXT NOT NULL DEFAULT 'verified',
+        list_type TEXT NOT NULL DEFAULT 'normal',
+        batch_id TEXT NOT NULL,
+        batch_code TEXT NOT NULL,
+        staff_id TEXT NOT NULL,
+        staff_name TEXT NOT NULL,
+        staff_code TEXT NOT NULL,
+        scanned_at TEXT NOT NULL,
+        local_image_uri TEXT,
+        remote_image_path TEXT,
+        remote_image_url TEXT,
+        image_filename TEXT NOT NULL,
+        image_size_bytes INTEGER NOT NULL DEFAULT 0,
+        image_width INTEGER NOT NULL DEFAULT 0,
+        image_height INTEGER NOT NULL DEFAULT 0,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        duplicate_of_id TEXT,
+        duplicate_original_time TEXT,
+        duplicate_original_staff TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_parcels_tracking ON parcels(tracking_number);
+      CREATE INDEX IF NOT EXISTS idx_parcels_tracking_status ON parcels(tracking_number, status);
+      CREATE INDEX IF NOT EXISTS idx_parcels_batch ON parcels(batch_id);
+      CREATE INDEX IF NOT EXISTS idx_parcels_scanned_at ON parcels(scanned_at DESC);
+
+      CREATE TABLE IF NOT EXISTS sync_queue (
+        id TEXT PRIMARY KEY NOT NULL,
+        parcel_id TEXT NOT NULL,
+        tracking_number TEXT NOT NULL,
+        operation TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sync_queue_status ON sync_queue(status, created_at ASC);
+    `);
+
+    const versionRow = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version;');
+    const userVersion = Number(versionRow?.user_version ?? 0);
+    if (userVersion < 2) {
+      await db.execAsync(`
+        DELETE FROM sync_queue;
+        DELETE FROM parcels;
+        DELETE FROM batches;
+        PRAGMA user_version = 2;
+      `);
+    }
+
+    if (userVersion < 3) {
+      const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(parcels);');
+      if (!cols.some((c) => c.name === 'list_type')) {
+        await db.execAsync(
+          "ALTER TABLE parcels ADD COLUMN list_type TEXT NOT NULL DEFAULT 'normal';"
+        );
+      }
+      await db.execAsync(`
+        CREATE INDEX IF NOT EXISTS idx_parcels_list_type ON parcels(list_type, scanned_at DESC);
+        PRAGMA user_version = 3;
+      `);
+    }
+
+    dbInstance = db;
+    return db;
+  })();
+
+  try {
+    return await dbInitPromise;
+  } catch (err) {
+    dbInitPromise = null;
+    throw err;
+  }
 }
 
 function mapBatchRow(row: Record<string, unknown>): BatchRecord {
@@ -113,6 +184,7 @@ function mapParcelRow(row: Record<string, unknown>): ParcelRecord {
     serviceLevel: row.service_level ? String(row.service_level) : undefined,
     barcodeFormat: (row.barcode_format as BarcodeFormat) ?? 'CODE-128',
     status: row.status as ParcelStatus,
+    listType: row.list_type === 'refund' ? 'refund' : 'normal',
     batchId: String(row.batch_id),
     batchCode: String(row.batch_code),
     staffId: String(row.staff_id),
@@ -147,134 +219,6 @@ function mapSyncRow(row: Record<string, unknown>): SyncQueueItem {
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
-}
-
-async function seedInitialDataIfEmpty(db: SQLite.SQLiteDatabase): Promise<void> {
-  if (isSupabaseConfigured) return;
-
-  const existing = await db.getFirstAsync<{ count: number }>('SELECT COUNT(*) as count FROM batches');
-  if (existing && existing.count > 0) return;
-
-  const now = new Date();
-  const isoDate = now.toISOString().slice(0, 10);
-
-  await db.runAsync(
-    `INSERT INTO batches (id, code, name, status, started_at, closed_at, staff_id, staff_name, hub_name, parcel_count, duplicate_count, image_count, synced)
-     VALUES
-     ('batch-402', '#B-402', 'Morning Inbound Sort', 'active', ?, NULL, 'staff-wh-4082', 'M. Vance', 'ORD-North Distribution Hub', 4, 1, 4, 0),
-     ('batch-401', '#B-401', 'UPS Express Air Cage', 'exported', ?, ?, 'staff-wh-4082', 'M. Vance', 'ORD-North Distribution Hub', 540, 4, 540, 1),
-     ('batch-400', '#B-400', 'FedEx Priority Overnight', 'exported', ?, ?, 'staff-wh-4082', 'M. Vance', 'ORD-North Distribution Hub', 332, 2, 332, 1)`,
-    [
-      new Date(now.getTime() - 3 * 3600 * 1000).toISOString(),
-      new Date(now.getTime() - 6 * 3600 * 1000).toISOString(),
-      new Date(now.getTime() - 4 * 3600 * 1000).toISOString(),
-      new Date(now.getTime() - 9 * 3600 * 1000).toISOString(),
-      new Date(now.getTime() - 7 * 3600 * 1000).toISOString(),
-    ]
-  );
-
-  const seedParcels: Array<{
-    id: string;
-    tracking: string;
-    courier: CourierCode;
-    service: string;
-    format: BarcodeFormat;
-    status: ParcelStatus;
-    offsetMin: number;
-    syncStatus: SyncStatus;
-    sizeBytes: number;
-  }> = [
-    {
-      id: 'pcl-1001',
-      tracking: '1Z999AA10123456784',
-      courier: 'UPS',
-      service: 'UPS Ground',
-      format: 'CODE-128',
-      status: 'verified',
-      offsetMin: 2,
-      syncStatus: 'pending',
-      sizeBytes: 335872,
-    },
-    {
-      id: 'pcl-1002',
-      tracking: '794698712345',
-      courier: 'FedEx',
-      service: 'FedEx Priority',
-      format: 'CODE-128',
-      status: 'duplicate',
-      offsetMin: 4,
-      syncStatus: 'synced',
-      sizeBytes: 301056,
-    },
-    {
-      id: 'pcl-1003',
-      tracking: 'JD0146000087421902',
-      courier: 'DHL',
-      service: 'DHL Express',
-      format: 'QR_CODE',
-      status: 'verified',
-      offsetMin: 6,
-      syncStatus: 'pending',
-      sizeBytes: 294912,
-    },
-    {
-      id: 'pcl-1004',
-      tracking: '94001118992238471902',
-      courier: 'USPS',
-      service: 'USPS Priority',
-      format: 'CODE-128',
-      status: 'verified',
-      offsetMin: 8,
-      syncStatus: 'pending',
-      sizeBytes: 317440,
-    },
-  ];
-
-  for (const item of seedParcels) {
-    const scannedAt = new Date(now.getTime() - item.offsetMin * 60 * 1000).toISOString();
-    const relPath = `${isoDate}/${item.courier}/${item.tracking}.jpg`;
-    await db.runAsync(
-      `INSERT INTO parcels (
-        id, tracking_number, courier, service_level, barcode_format, status,
-        batch_id, batch_code, staff_id, staff_name, staff_code, scanned_at,
-        local_image_uri, remote_image_path, remote_image_url, image_filename,
-        image_size_bytes, image_width, image_height, sync_status,
-        duplicate_of_id, duplicate_original_time, duplicate_original_staff
-      ) VALUES (?, ?, ?, ?, ?, ?, 'batch-402', '#B-402', 'staff-wh-4082', 'M. Vance', 'WH-4082', ?, NULL, ?, NULL, ?, ?, 1600, 1200, ?, ?, ?, ?)`,
-      [
-        item.id,
-        item.tracking,
-        item.courier,
-        item.service,
-        item.format,
-        item.status,
-        scannedAt,
-        relPath,
-        `${item.tracking}.jpg`,
-        item.sizeBytes,
-        item.syncStatus,
-        item.status === 'duplicate' ? 'pcl-1001' : null,
-        item.status === 'duplicate' ? new Date(now.getTime() - 18 * 60 * 1000).toISOString() : null,
-        item.status === 'duplicate' ? 'M. Vance' : null,
-      ]
-    );
-
-    if (item.syncStatus === 'pending') {
-      await db.runAsync(
-        `INSERT INTO sync_queue (id, parcel_id, tracking_number, operation, payload_json, status, retry_count, last_error, size_bytes, created_at, updated_at)
-         VALUES (?, ?, ?, 'upsert_parcel', ?, 'queued', 0, NULL, ?, ?, ?)`,
-        [
-          `sq-${item.id}`,
-          item.id,
-          item.tracking,
-          JSON.stringify({ parcelId: item.id, trackingNumber: item.tracking }),
-          item.sizeBytes,
-          scannedAt,
-          scannedAt,
-        ]
-      );
-    }
-  }
 }
 
 // --- Batch Queries ---
@@ -347,6 +291,7 @@ export async function closeBatchById(batchId: string): Promise<void> {
 // --- Parcel Queries ---
 export async function listParcels(options?: {
   courier?: CourierCode | 'ALL';
+  listType?: ParcelListType | 'ALL';
   search?: string;
   batchId?: string;
   limit?: number;
@@ -358,6 +303,10 @@ export async function listParcels(options?: {
   if (options?.courier && options.courier !== 'ALL') {
     where.push('courier = ?');
     params.push(options.courier);
+  }
+  if (options?.listType && options.listType !== 'ALL') {
+    where.push('list_type = ?');
+    params.push(options.listType);
   }
   if (options?.batchId) {
     where.push('batch_id = ?');
@@ -387,7 +336,9 @@ export async function getParcelById(id: string): Promise<ParcelRecord | null> {
   return row ? mapParcelRow(row) : null;
 }
 
-export async function findDuplicateTracking(trackingNumber: string): Promise<ParcelRecord | null> {
+export async function findDuplicateTracking(
+  trackingNumber: string
+): Promise<ParcelRecord | null> {
   const db = await getDatabase();
   const row = await db.getFirstAsync<Record<string, unknown>>(
     `SELECT * FROM parcels WHERE tracking_number = ? AND status = 'verified' ORDER BY scanned_at ASC LIMIT 1`,
@@ -397,54 +348,95 @@ export async function findDuplicateTracking(trackingNumber: string): Promise<Par
 }
 
 export async function insertParcel(parcel: ParcelRecord): Promise<void> {
+  await insertParcelWithSync(parcel);
+}
+
+export async function insertParcelWithSync(
+  parcel: ParcelRecord,
+  syncItem?: SyncQueueItem
+): Promise<void> {
+  const db = await getDatabase();
+  await runSerializedTransaction(db, async () => {
+    await db.runAsync(
+      `INSERT INTO parcels (
+        id, tracking_number, courier, service_level, barcode_format, status, list_type,
+        batch_id, batch_code, staff_id, staff_name, staff_code, scanned_at,
+        local_image_uri, remote_image_path, remote_image_url, image_filename,
+        image_size_bytes, image_width, image_height, sync_status,
+        duplicate_of_id, duplicate_original_time, duplicate_original_staff
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        parcel.id,
+        parcel.trackingNumber,
+        parcel.courier,
+        parcel.serviceLevel ?? null,
+        parcel.barcodeFormat,
+        parcel.status,
+        parcel.listType ?? 'normal',
+        parcel.batchId,
+        parcel.batchCode,
+        parcel.staffId,
+        parcel.staffName,
+        parcel.staffCode,
+        parcel.scannedAt,
+        parcel.localImageUri,
+        parcel.remoteImagePath,
+        parcel.remoteImageUrl,
+        parcel.imageFilename,
+        parcel.imageSizeBytes,
+        parcel.imageWidth,
+        parcel.imageHeight,
+        parcel.syncStatus,
+        parcel.duplicateOfId ?? null,
+        parcel.duplicateOriginalTime ?? null,
+        parcel.duplicateOriginalStaff ?? null,
+      ]
+    );
+
+    // Update batch counters
+    if (parcel.status === 'duplicate') {
+      await db.runAsync(
+        `UPDATE batches SET duplicate_count = duplicate_count + 1 WHERE id = ?`,
+        [parcel.batchId]
+      );
+    } else {
+      await db.runAsync(
+        `UPDATE batches SET parcel_count = parcel_count + 1, image_count = image_count + ? WHERE id = ?`,
+        [parcel.localImageUri || parcel.remoteImagePath ? 1 : 0, parcel.batchId]
+      );
+    }
+
+    if (syncItem) {
+      await db.runAsync(
+        `INSERT OR REPLACE INTO sync_queue (id, parcel_id, tracking_number, operation, payload_json, status, retry_count, last_error, size_bytes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          syncItem.id,
+          syncItem.parcelId,
+          syncItem.trackingNumber,
+          syncItem.operation,
+          syncItem.payloadJson,
+          syncItem.status,
+          syncItem.retryCount,
+          syncItem.lastError,
+          syncItem.sizeBytes,
+          syncItem.createdAt,
+          syncItem.updatedAt,
+        ]
+      );
+    }
+  });
+}
+
+export async function updateParcelListType(
+  id: string,
+  listType: ParcelListType
+): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
-    `INSERT INTO parcels (
-      id, tracking_number, courier, service_level, barcode_format, status,
-      batch_id, batch_code, staff_id, staff_name, staff_code, scanned_at,
-      local_image_uri, remote_image_path, remote_image_url, image_filename,
-      image_size_bytes, image_width, image_height, sync_status,
-      duplicate_of_id, duplicate_original_time, duplicate_original_staff
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      parcel.id,
-      parcel.trackingNumber,
-      parcel.courier,
-      parcel.serviceLevel ?? null,
-      parcel.barcodeFormat,
-      parcel.status,
-      parcel.batchId,
-      parcel.batchCode,
-      parcel.staffId,
-      parcel.staffName,
-      parcel.staffCode,
-      parcel.scannedAt,
-      parcel.localImageUri,
-      parcel.remoteImagePath,
-      parcel.remoteImageUrl,
-      parcel.imageFilename,
-      parcel.imageSizeBytes,
-      parcel.imageWidth,
-      parcel.imageHeight,
-      parcel.syncStatus,
-      parcel.duplicateOfId ?? null,
-      parcel.duplicateOriginalTime ?? null,
-      parcel.duplicateOriginalStaff ?? null,
-    ]
+    `UPDATE parcels SET list_type = ?, sync_status = 'pending' WHERE id = ?`,
+    [listType, id]
   );
-
-  // Update batch counters
-  if (parcel.status === 'duplicate') {
-    await db.runAsync(
-      `UPDATE batches SET duplicate_count = duplicate_count + 1 WHERE id = ?`,
-      [parcel.batchId]
-    );
-  } else {
-    await db.runAsync(
-      `UPDATE batches SET parcel_count = parcel_count + 1, image_count = image_count + ? WHERE id = ?`,
-      [parcel.localImageUri || parcel.remoteImagePath ? 1 : 0, parcel.batchId]
-    );
-  }
 }
 
 export async function updateParcelOrganization(
@@ -455,12 +447,13 @@ export async function updateParcelOrganization(
     trackingNumber: string;
     imageFilename: string;
     remoteImagePath: string;
+    localImageUri?: string | null;
   }
 ): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
     `UPDATE parcels
-     SET courier = ?, batch_code = ?, tracking_number = ?, image_filename = ?, remote_image_path = ?, sync_status = 'pending'
+     SET courier = ?, batch_code = ?, tracking_number = ?, image_filename = ?, remote_image_path = ?, local_image_uri = COALESCE(?, local_image_uri), sync_status = 'pending'
      WHERE id = ?`,
     [
       updates.courier,
@@ -468,9 +461,47 @@ export async function updateParcelOrganization(
       updates.trackingNumber,
       updates.imageFilename,
       updates.remoteImagePath,
+      updates.localImageUri ?? null,
       id,
     ]
   );
+}
+
+export async function updateParcelLocalPhoto(
+  id: string,
+  photo: {
+    localImageUri: string;
+    imageSizeBytes: number;
+    imageWidth: number;
+    imageHeight: number;
+    imageFilename: string;
+    remoteImagePath: string;
+  }
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `UPDATE parcels
+     SET local_image_uri = ?, image_size_bytes = ?, image_width = ?, image_height = ?, image_filename = ?, remote_image_path = ?
+     WHERE id = ?`,
+    [
+      photo.localImageUri,
+      photo.imageSizeBytes,
+      photo.imageWidth,
+      photo.imageHeight,
+      photo.imageFilename,
+      photo.remoteImagePath,
+      id,
+    ]
+  );
+}
+
+export async function clearAllLocalData(): Promise<void> {
+  const db = await getDatabase();
+  await db.execAsync(`
+    DELETE FROM sync_queue;
+    DELETE FROM parcels;
+    DELETE FROM batches;
+  `);
 }
 
 export async function updateParcelSyncState(
@@ -529,8 +560,29 @@ export async function enqueueSyncItem(item: SyncQueueItem): Promise<void> {
   );
 }
 
-export async function listSyncQueue(): Promise<SyncQueueItem[]> {
+export async function getSyncQueueStats(): Promise<{
+  count: number;
+  totalBytes: number;
+}> {
   const db = await getDatabase();
+  const row = await db.getFirstAsync<{ cnt: number; total_bytes: number }>(
+    `SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM sync_queue`
+  );
+  return {
+    count: Number(row?.cnt ?? 0),
+    totalBytes: Number(row?.total_bytes ?? 0),
+  };
+}
+
+export async function listSyncQueue(limit?: number): Promise<SyncQueueItem[]> {
+  const db = await getDatabase();
+  if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0) {
+    const rows = await db.getAllAsync<Record<string, unknown>>(
+      `SELECT * FROM sync_queue ORDER BY created_at DESC LIMIT ?`,
+      [Math.floor(limit)]
+    );
+    return rows.map(mapSyncRow);
+  }
   const rows = await db.getAllAsync<Record<string, unknown>>(
     `SELECT * FROM sync_queue ORDER BY created_at ASC`
   );

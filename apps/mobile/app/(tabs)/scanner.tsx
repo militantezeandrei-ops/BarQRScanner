@@ -1,178 +1,428 @@
-import React, { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import {
   Camera,
+  CodeType,
   useCameraDevice,
   useCameraPermission,
   useCodeScanner,
 } from 'react-native-vision-camera';
-import { formatTimeHms } from '@scantrack/shared';
-import {
-  normalizeVisionCameraCodeType,
-  scanBarcodeFromImageUri,
-} from '../../src/lib/barcodeEngine';
+import { ParcelListType, validateAndDetectPhCourier } from '@scantrack/shared';
+import { normalizeVisionCameraCodeType } from '../../src/lib/barcodeEngine';
+import { playSuccessBell } from '../../src/lib/sound';
 import { useScannerStore } from '../../src/store/useScannerStore';
+import { useNotificationStore } from '../../src/store/useNotificationStore';
 import { ImageActionIcon } from '../../src/components/ImageActionIcon';
 
-const SCAN_DEBOUNCE_MS = 1600;
+const SAME_CODE_REARM_MS = 2500;
+const IGNORED_NOTICE_THROTTLE_MS = 2200;
+
+// Pass all 13 Android-supported ML Kit formats to prevent libbarhopper_v3.so
+// aborting with "Check failed: recognition_options.HasBarcodeFormat(CODE_93)"
+// (react-native-vision-camera#4049). Filter to waybill symbologies in JS below.
+const MLKIT_SAFE_CODE_TYPES: CodeType[] = [
+  'code-128',
+  'code-39',
+  'code-93',
+  'codabar',
+  'ean-13',
+  'ean-8',
+  'itf',
+  'upc-e',
+  'upc-a',
+  'qr',
+  'pdf-417',
+  'aztec',
+  'data-matrix',
+];
+
+const ALLOWED_WAYBILL_CODE_TYPES = new Set<string>([
+  'qr',
+  'code-128',
+  'code-39',
+  'code-93',
+  'pdf-417',
+  'data-matrix',
+]);
+
+interface ReticleBoxFeedback {
+  key: number;
+  type: 'success' | 'duplicate';
+  courier: string;
+  isRefund: boolean;
+  duplicateSourceList?: ParcelListType | null;
+}
 
 export default function LiveScannerScreen() {
   const router = useRouter();
   const isFocused = useIsFocused();
+  const params = useLocalSearchParams<{ captureForId?: string }>();
   const { hasPermission, requestPermission } = useCameraPermission();
 
   const cameraRef = useRef<Camera>(null);
-  const lastScannedRef = useRef<{ value: string; time: number }>({ value: '', time: 0 });
+  const activeFrameCodeRef = useRef<{
+    value: string;
+    listType: ParcelListType;
+    lastSeenAt: number;
+  }>({ value: '', listType: 'normal', lastSeenAt: 0 });
+  const lastIgnoredRef = useRef<number>(0);
+  const ignoredTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isProcessingRef = useRef(false);
 
-  const [afStatus, setAfStatus] = useState<'AF LOCKED' | 'FOCUSING'>('AF LOCKED');
-  const [isCapturing, setIsCapturing] = useState(false);
+  const [isCapturingPhoto, setIsCapturingPhoto] = useState(false);
+  const [ignoredNotice, setIgnoredNotice] = useState<string | null>(null);
+  const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
+  const [boxFeedback, setBoxFeedback] = useState<ReticleBoxFeedback | null>(null);
 
-  const parcels = useScannerStore((s) => s.parcels);
-  const activeBatch = useScannerStore((s) => s.activeBatch);
+  const totalCount = useScannerStore((s) => s.totalCount);
+  const activeVerifiedCount = useScannerStore((s) =>
+    s.activeListType === 'refund' ? s.verifiedRefundCount : s.verifiedNormalCount
+  );
+  const captureTargetParcel = useScannerStore((s) =>
+    activeCaptureId ? s.getParcelById(activeCaptureId) : null
+  );
   const isPaused = useScannerStore((s) => s.isPaused);
+  const dropOffMode = useScannerStore((s) => s.dropOffMode);
+  const activeListType = useScannerStore((s) => s.activeListType);
   const torchEnabled = useScannerStore((s) => s.torchEnabled);
   const zoomLevel = useScannerStore((s) => s.zoomLevel);
-  const cameraPosition = useScannerStore((s) => s.cameraPosition);
   const settings = useScannerStore((s) => s.settings);
   const lastFeedback = useScannerStore((s) => s.lastFeedback);
 
   const togglePause = useScannerStore((s) => s.togglePause);
+  const toggleDropOffMode = useScannerStore((s) => s.toggleDropOffMode);
+  const toggleRefundMode = useScannerStore((s) => s.toggleRefundMode);
+  const updateSetting = useScannerStore((s) => s.updateSetting);
   const toggleTorch = useScannerStore((s) => s.toggleTorch);
   const cycleZoom = useScannerStore((s) => s.cycleZoom);
-  const flipCamera = useScannerStore((s) => s.flipCamera);
   const processScan = useScannerStore((s) => s.processScan);
+  const attachLocalPhoto = useScannerStore((s) => s.attachLocalPhoto);
 
-  const device = useCameraDevice(cameraPosition);
+  // Prevent replaying an old scan animation when navigating back to the Scanner tab
+  const lastSeenTimestampRef = useRef<number>(lastFeedback?.timestamp ?? 0);
+  const boxAnimSeqRef = useRef<number>(0);
+  const boxScale = useRef(new Animated.Value(0.4)).current;
+  const boxOpacity = useRef(new Animated.Value(0)).current;
+  const boxShakeX = useRef(new Animated.Value(0)).current;
+  const activeBoxAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+
+  // Refs avoid stale closures inside VisionCamera's native onCodeScanned callback
+  const dropOffModeRef = useRef(dropOffMode);
+  const isPausedRef = useRef(isPaused);
+  const continuousAutoScanRef = useRef(settings.continuousAutoScan);
+  const activeCaptureIdRef = useRef(activeCaptureId);
+  const isCapturingPhotoRef = useRef(isCapturingPhoto);
+  const activeListTypeRef = useRef(activeListType);
+  dropOffModeRef.current = dropOffMode;
+  isPausedRef.current = isPaused;
+  continuousAutoScanRef.current = settings.continuousAutoScan;
+  activeCaptureIdRef.current = activeCaptureId;
+  isCapturingPhotoRef.current = isCapturingPhoto;
+  activeListTypeRef.current = activeListType;
+
+  useEffect(() => {
+    if (params.captureForId) {
+      setActiveCaptureId(params.captureForId);
+    }
+  }, [params.captureForId]);
+
+  useEffect(() => {
+    return () => {
+      if (ignoredTimerRef.current) {
+        clearTimeout(ignoredTimerRef.current);
+      }
+      activeBoxAnimRef.current?.stop();
+    };
+  }, []);
+
+  // Animate crisp check (success) or X shake (duplicate) directly inside the camera reticle box
+  useEffect(() => {
+    if (!lastFeedback || lastFeedback.timestamp <= lastSeenTimestampRef.current) {
+      return;
+    }
+    lastSeenTimestampRef.current = lastFeedback.timestamp;
+
+    activeBoxAnimRef.current?.stop();
+    const seq = ++boxAnimSeqRef.current;
+    const isDuplicate = lastFeedback.type === 'duplicate';
+
+    setBoxFeedback({
+      key: seq,
+      type: lastFeedback.type,
+      courier: lastFeedback.parcel.courier,
+      isRefund: lastFeedback.parcel.listType === 'refund',
+      duplicateSourceList: lastFeedback.originalParcel?.listType ?? null,
+    });
+
+    boxScale.setValue(0.4);
+    boxOpacity.setValue(0);
+    boxShakeX.setValue(0);
+
+    const enterAnimations: Animated.CompositeAnimation[] = [
+      Animated.spring(boxScale, {
+        toValue: 1,
+        stiffness: 340,
+        damping: 16,
+        mass: 0.7,
+        useNativeDriver: true,
+      }),
+      Animated.timing(boxOpacity, {
+        toValue: 1,
+        duration: 65,
+        useNativeDriver: true,
+      }),
+    ];
+
+    if (isDuplicate) {
+      enterAnimations.push(
+        Animated.sequence([
+          Animated.timing(boxShakeX, { toValue: -9, duration: 45, useNativeDriver: true }),
+          Animated.timing(boxShakeX, { toValue: 9, duration: 50, useNativeDriver: true }),
+          Animated.timing(boxShakeX, { toValue: -6, duration: 45, useNativeDriver: true }),
+          Animated.timing(boxShakeX, { toValue: 6, duration: 50, useNativeDriver: true }),
+          Animated.timing(boxShakeX, { toValue: 0, duration: 50, useNativeDriver: true }),
+        ])
+      );
+    }
+
+    const anim = Animated.sequence([
+      Animated.parallel(enterAnimations),
+      Animated.delay(520),
+      Animated.timing(boxOpacity, {
+        toValue: 0,
+        duration: 170,
+        useNativeDriver: true,
+      }),
+    ]);
+
+    activeBoxAnimRef.current = anim;
+    anim.start(({ finished }) => {
+      if (finished && boxAnimSeqRef.current === seq) {
+        setBoxFeedback(null);
+      }
+    });
+  }, [lastFeedback, boxOpacity, boxScale, boxShakeX]);
+
+  // Rear camera only (front camera switch removed)
+  const device = useCameraDevice('back');
+  const cameraZoom = device
+    ? Math.min(device.maxZoom, Math.max(device.minZoom, (device.neutralZoom ?? 1) * zoomLevel))
+    : 1;
+
+  const clearCaptureTarget = useCallback(() => {
+    setActiveCaptureId(null);
+    router.setParams({ captureForId: undefined });
+  }, [router]);
+
+  const showIgnoredNotice = useCallback((message: string) => {
+    const now = Date.now();
+    if (now - lastIgnoredRef.current < IGNORED_NOTICE_THROTTLE_MS) return;
+    lastIgnoredRef.current = now;
+    setIgnoredNotice(message);
+    if (ignoredTimerRef.current) {
+      clearTimeout(ignoredTimerRef.current);
+    }
+    ignoredTimerRef.current = setTimeout(() => {
+      setIgnoredNotice(null);
+      ignoredTimerRef.current = null;
+    }, 2000);
+  }, []);
 
   const handleBarcodeDetected = useCallback(
-    async (rawValue: string, codeType?: string) => {
-      const value = rawValue.trim();
-      if (!value || isPaused || isProcessingRef.current) return;
-
-      const now = Date.now();
+    async (normalizedValue: string, codeType?: string) => {
       if (
-        lastScannedRef.current.value === value &&
-        now - lastScannedRef.current.time < SCAN_DEBOUNCE_MS
+        !normalizedValue ||
+        isPausedRef.current ||
+        isCapturingPhotoRef.current ||
+        Boolean(activeCaptureIdRef.current) ||
+        isProcessingRef.current
       ) {
         return;
       }
 
       isProcessingRef.current = true;
-      lastScannedRef.current = { value, time: now };
-      setIsCapturing(true);
-
       try {
-        let photoPath: string | null = null;
-        let photoWidth = 1600;
-        let photoHeight = 1200;
-        let detectedFormat = normalizeVisionCameraCodeType(codeType);
-
-        if (settings.autoCapturePhoto && cameraRef.current) {
-          try {
-            const photo = await cameraRef.current.takePhoto({
-              flash: torchEnabled ? 'on' : 'off',
-              enableShutterSound: false,
-            });
-            photoPath = photo.path;
-            photoWidth = photo.width;
-            photoHeight = photo.height;
-
-            // Optional ML Kit verification pass on captured still photo
-            const mlkitCheck = await scanBarcodeFromImageUri(photo.path);
-            if (mlkitCheck?.format && mlkitCheck.format !== 'UNKNOWN') {
-              detectedFormat = mlkitCheck.format;
-            }
-          } catch {
-            // Continue recording tracking number even if photo capture fails
-          }
-        }
-
+        setIgnoredNotice(null);
+        const detectedFormat = normalizeVisionCameraCodeType(codeType);
         await processScan({
-          trackingNumber: value,
+          trackingNumber: normalizedValue,
           barcodeFormat: detectedFormat,
-          capturedPhotoPath: photoPath,
-          imageWidth: photoWidth,
-          imageHeight: photoHeight,
         });
       } finally {
-        setIsCapturing(false);
         isProcessingRef.current = false;
       }
     },
-    [isPaused, settings.autoCapturePhoto, torchEnabled, processScan]
+    [processScan]
   );
 
-  // VisionCamera native ML Kit / Apple Vision live code scanner
+  // Pass all Android ML Kit formats natively to avoid Barhopper's CODE_93 crash,
+  // then filter strictly to shipping waybill symbologies in JS.
   const codeScanner = useCodeScanner({
-    codeTypes: [
-      'qr',
-      'code-128',
-      'code-39',
-      'ean-13',
-      'upc-a',
-      'pdf-417',
-      'data-matrix',
-    ],
+    codeTypes: MLKIT_SAFE_CODE_TYPES,
     onCodeScanned: (codes) => {
-      if (!settings.continuousAutoScan || isPaused) return;
-      const first = codes[0];
-      if (first?.value) {
-        handleBarcodeDetected(first.value, first.type);
+      if (
+        !continuousAutoScanRef.current ||
+        isPausedRef.current ||
+        isCapturingPhotoRef.current ||
+        Boolean(activeCaptureIdRef.current) ||
+        codes.length === 0
+      ) {
+        return;
+      }
+
+      let firstReason: string | null = null;
+      for (const code of codes) {
+        if (!code?.value || !ALLOWED_WAYBILL_CODE_TYPES.has(code.type)) continue;
+        const result = validateAndDetectPhCourier(code.value, {
+          dropOffMode: dropOffModeRef.current,
+        });
+        if (result.valid && result.courier) {
+          const now = Date.now();
+          const active = activeFrameCodeRef.current;
+          // While the same barcode remains in view (or within 2.5s of last frame),
+          // refresh lastSeenAt silently so holding/focusing never spams duplicates.
+          if (
+            active.value === result.normalizedCode &&
+            active.listType === activeListTypeRef.current &&
+            now - active.lastSeenAt < SAME_CODE_REARM_MS
+          ) {
+            active.lastSeenAt = now;
+            return;
+          }
+
+          activeFrameCodeRef.current = {
+            value: result.normalizedCode,
+            listType: activeListTypeRef.current,
+            lastSeenAt: now,
+          };
+          void handleBarcodeDetected(result.normalizedCode, code.type);
+          return;
+        }
+        if (!firstReason && result.reason) {
+          firstReason = result.reason;
+        }
+      }
+
+      if (firstReason) {
+        showIgnoredNotice(
+          firstReason === 'Links excluded'
+            ? 'Ignored · Links excluded'
+            : 'Ignored · Not a PH courier format'
+        );
       }
     },
   });
 
   const handleTapFocus = async () => {
-    setAfStatus('FOCUSING');
     try {
       if (cameraRef.current && device?.supportsFocus) {
         await cameraRef.current.focus({ x: 0.5, y: 0.5 });
       }
     } catch {
       // Ignore focus failures on unsupported sensors
-    } finally {
-      setTimeout(() => setAfStatus('AF LOCKED'), 350);
     }
   };
 
-  const handleManualCaptureOrSimulate = async () => {
-    if (cameraRef.current && device && hasPermission) {
-      try {
-        const photo = await cameraRef.current.takePhoto({ enableShutterSound: false });
-        const mlkitResult = await scanBarcodeFromImageUri(photo.path);
-        if (mlkitResult?.value) {
-          await processScan({
-            trackingNumber: mlkitResult.value,
-            barcodeFormat: mlkitResult.format,
-            capturedPhotoPath: photo.path,
-            imageWidth: photo.width,
-            imageHeight: photo.height,
-          });
-          return;
-        }
-      } catch {
-        // Fall back to sample scan below on simulator
+  const handleManualCapture = async () => {
+    if (isCapturingPhotoRef.current || isCapturingPhoto) return;
+
+    if (isPaused) {
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: 'Scanner is paused',
+        subtitle: 'Tap Resume to capture a photo',
+      });
+      return;
+    }
+
+    const target =
+      captureTargetParcel ??
+      (lastFeedback?.type === 'success'
+        ? lastFeedback.parcel
+        : lastFeedback?.originalParcel ?? useScannerStore.getState().parcels[0] ?? null);
+
+    if (!target) {
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: 'Scan a waybill first',
+        subtitle: 'Then tap capture to attach a photo',
+      });
+      return;
+    }
+
+    if (!cameraRef.current || !device || !hasPermission) {
+      useNotificationStore.getState().notify({
+        type: 'error',
+        title: 'Camera unavailable',
+        subtitle: 'Grant camera permission to take a photo',
+      });
+      return;
+    }
+
+    isCapturingPhotoRef.current = true;
+    setIsCapturingPhoto(true);
+    try {
+      const photo = await cameraRef.current.takePhoto({
+        flash: torchEnabled && device.hasFlash ? 'on' : 'off',
+        enableShutterSound: false,
+      });
+      await attachLocalPhoto(target.id, photo.path, photo.width, photo.height);
+      // Seed active frame code so finishing capture doesn't immediately re-beep the same label
+      activeFrameCodeRef.current = {
+        value: target.trackingNumber,
+        listType: activeListTypeRef.current,
+        lastSeenAt: Date.now(),
+      };
+      if (activeCaptureId) {
+        clearCaptureTarget();
       }
+    } catch {
+      useNotificationStore.getState().notify({
+        type: 'error',
+        title: 'Capture failed',
+        subtitle: 'Please try again',
+      });
+    } finally {
+      isCapturingPhotoRef.current = false;
+      setIsCapturingPhoto(false);
     }
-    const sampleCodes = [
-      '1Z999AA10198765432',
-      '794698712345',
-      'JD0146000099112233',
-      '94001118992238479999',
-    ];
-    const randomCode = sampleCodes[Math.floor(Math.random() * sampleCodes.length)];
-    await handleBarcodeDetected(randomCode, 'code-128');
   };
 
-  const verifiedCount = parcels.filter((p) => p.status === 'verified').length;
-  const dupCount = parcels.filter((p) => p.status === 'duplicate').length;
-  const recentTwo = parcels.slice(0, 2);
+  const anySoundEnabled = settings.successBellEnabled || settings.duplicateSoundEnabled;
+  const handleToggleQuickSound = () => {
+    const next = !anySoundEnabled;
+    updateSetting('successBellEnabled', next);
+    updateSetting('duplicateSoundEnabled', next);
+    if (next) {
+      void playSuccessBell(true).then((result) => {
+        if (result.muted) {
+          useNotificationStore.getState().notify({
+            type: 'info',
+            title: 'Phone Volume Muted',
+            subtitle: 'Turn up Media or Notification volume',
+            badge: 'VOL',
+          });
+        }
+      });
+    }
+  };
+
+  const isRefundMode = activeListType === 'refund';
+
+  const reticleBorder = boxFeedback
+    ? boxFeedback.type === 'duplicate'
+      ? 'border-duplicate'
+      : 'border-emerald'
+    : ignoredNotice
+    ? 'border-warning'
+    : isRefundMode
+    ? 'border-duplicate'
+    : 'border-emerald';
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-dark-surface">
@@ -188,175 +438,336 @@ export default function LiveScannerScreen() {
             isActive={isFocused && !isPaused}
             photo={true}
             torch={torchEnabled && device.hasTorch ? 'on' : 'off'}
-            zoom={zoomLevel}
+            zoom={cameraZoom}
             codeScanner={codeScanner}
           />
         ) : (
           <View className="flex-1 items-center justify-center px-6 bg-dark-surface-container-lowest">
             <MaterialIcons name="videocam-off" size={44} color="#475569" />
             <Text className="font-medium text-base text-dark-on-surface mt-3 text-center">
-              {!hasPermission ? 'Camera permission required' : 'Camera hardware unavailable'}
-            </Text>
-            <Text className="font-sans text-xs text-dark-on-surface-variant mt-1 text-center">
-              Grant VisionCamera access to scan live QR/barcodes via ML Kit, or tap Capture below to test.
+              {!hasPermission ? 'Camera permission required' : 'Camera unavailable'}
             </Text>
             {!hasPermission ? (
               <Pressable
                 onPress={requestPermission}
                 className="mt-4 bg-emerald px-5 py-2.5 rounded-full"
               >
-                <Text className="font-medium text-xs text-on-emerald">Grant Camera Access</Text>
+                <Text className="font-medium text-xs text-on-emerald">Grant Access</Text>
               </Pressable>
             ) : null}
           </View>
         )}
-        <View className="absolute inset-0 bg-dark-surface/40" pointerEvents="none" />
+        <View className="absolute inset-0 bg-dark-surface/25" pointerEvents="none" />
       </View>
 
-      {/* Top Scanner HUD */}
-      <View className="px-4 pt-2 pb-3 gap-2.5 bg-dark-surface/85 border-b border-dark-outline-variant">
-        <View className="flex-row items-center justify-between">
-          <View className="flex-row items-center gap-2">
+      {/* Top HUD with Larger Readable Filter Chips */}
+      <View className="px-3 pt-2 pb-2 gap-1.5">
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row items-center gap-1.5 flex-wrap flex-1">
             <View
-              className={`flex-row items-center gap-1.5 px-2.5 py-1 rounded-full ${
-                isPaused ? 'bg-warning' : 'bg-emerald'
+              className={`flex-row items-center gap-1 px-3 py-1.5 rounded-full ${
+                isPaused ? 'bg-warning' : isRefundMode ? 'bg-duplicate' : 'bg-emerald'
               }`}
             >
-              <View className="w-2 h-2 rounded-full bg-on-emerald" />
-              <Text className="font-medium text-xs text-on-emerald">
-                {isPaused ? 'PAUSED' : 'AUTO SCAN'}
+              <Text
+                className={`font-medium text-[13px] leading-[16px] ${
+                  isRefundMode && !isPaused ? 'text-white' : 'text-on-emerald'
+                }`}
+              >
+                {isPaused ? 'PAUSED' : isRefundMode ? 'REFUND' : 'AUTO'} · {activeVerifiedCount}
               </Text>
             </View>
-            <View className="flex-row items-center gap-1 px-2.5 py-1 rounded-full bg-dark-surface-container">
-              <MaterialIcons
-                name={settings.successBellEnabled ? 'notifications-active' : 'notifications-off'}
-                size={14}
-                color={settings.successBellEnabled ? '#10B981' : '#94A3B8'}
-              />
-              <Text className="font-medium text-xs text-dark-on-surface">
-                {settings.successBellEnabled ? 'Bell ON' : 'Muted'}
+
+            <Pressable
+              onPress={toggleRefundMode}
+              accessibilityLabel="Toggle Refund/Cancel scan mode"
+              className={`flex-row items-center gap-1 px-3 py-1.5 rounded-full border ${
+                isRefundMode
+                  ? 'bg-duplicate border-duplicate'
+                  : 'bg-dark-surface/80 border-dark-outline'
+              }`}
+            >
+              <Text
+                className={`font-medium text-[13px] leading-[16px] ${
+                  isRefundMode ? 'text-white' : 'text-dark-on-surface'
+                }`}
+              >
+                Refund/Cancel
               </Text>
-            </View>
+            </Pressable>
+
+            <Pressable
+              onPress={toggleDropOffMode}
+              className={`flex-row items-center gap-1 px-3 py-1.5 rounded-full border ${
+                dropOffMode
+                  ? 'bg-emerald border-emerald'
+                  : 'bg-dark-surface/80 border-dark-outline'
+              }`}
+            >
+              <Text
+                className={`font-medium text-[13px] leading-[16px] ${
+                  dropOffMode ? 'text-on-emerald' : 'text-dark-on-surface'
+                }`}
+              >
+                Drop Off
+              </Text>
+            </Pressable>
           </View>
 
-          <View className="flex-row items-center gap-2">
+          <View className="flex-row items-center">
             <Pressable
               onPress={togglePause}
-              className="flex-row items-center gap-1 px-3 py-1.5 rounded-full bg-dark-surface-container-high border border-dark-outline"
+              className="flex-row items-center gap-1 px-3 py-1.5 rounded-full bg-dark-surface/80 border border-dark-outline"
             >
               <MaterialIcons
                 name={isPaused ? 'play-arrow' : 'pause'}
-                size={16}
+                size={17}
                 color="#F8FAFC"
               />
-              <Text className="font-medium text-xs text-dark-on-surface">
+              <Text className="font-medium text-[13px] leading-[16px] text-dark-on-surface">
                 {isPaused ? 'Resume' : 'Pause'}
               </Text>
             </Pressable>
+          </View>
+        </View>
 
-            <Pressable
-              onPress={() => router.push('/settings')}
-              accessibilityLabel="Scanner settings"
-              className="w-9 h-9 rounded-full bg-dark-surface-container items-center justify-center border border-dark-outline-variant"
-            >
-              <MaterialIcons name="tune" size={18} color="#F8FAFC" />
+        {isRefundMode ? (
+          <View className="flex-row items-center justify-center gap-1.5 bg-duplicate/90 rounded-full px-3 py-1">
+            <MaterialIcons name="assignment-return" size={14} color="#FFFFFF" />
+            <Text className="font-medium text-xs text-white">
+              Saving scans to Refund/Cancel table
+            </Text>
+          </View>
+        ) : null}
+
+        {captureTargetParcel ? (
+          <View className="flex-row items-center justify-between bg-dark-surface/90 border border-emerald rounded-full px-3.5 py-1.5">
+            <Text className="font-mono text-xs text-emerald flex-1" numberOfLines={1}>
+              Photo target: {captureTargetParcel.trackingNumber}
+            </Text>
+            <Pressable onPress={clearCaptureTarget} hitSlop={8} className="pl-2">
+              <MaterialIcons name="close" size={16} color="#F8FAFC" />
             </Pressable>
           </View>
-        </View>
-
-        {/* Prominent Scan Counter Row */}
-        <View className="flex-row items-center justify-between bg-dark-surface-container-low rounded-md px-3 py-2 border border-dark-outline-variant">
-          <View className="flex-row items-baseline gap-2">
-            <Text className="font-bold text-2xl text-emerald">
-              {verifiedCount.toLocaleString()}
-            </Text>
-            <Text className="font-medium text-xs text-dark-on-surface-variant">
-              SCANNED · BATCH {activeBatch?.code ?? '#B-402'}
-            </Text>
-          </View>
-          <Text className="font-medium text-xs text-dark-error">{dupCount} DUP</Text>
-        </View>
+        ) : null}
       </View>
 
-      {/* Center Reticle & Controls */}
-      <View className="flex-1 items-center justify-center px-4 gap-4">
+      {/* Center Reticle with Animated Success Check / Duplicate X Inside the Box */}
+      <View className="flex-1 items-center justify-center px-6 gap-4">
         <Pressable
           onPress={handleTapFocus}
-          className={`w-full max-w-[300px] aspect-[4/3] rounded-lg border-2 ${
-            lastFeedback?.type === 'duplicate' ? 'border-duplicate' : 'border-emerald'
-          } bg-dark-surface/10 justify-between items-center p-3`}
+          className={`w-full max-w-[290px] aspect-[4/3] rounded-xl border-[3px] ${reticleBorder} bg-transparent items-center justify-center overflow-hidden relative`}
         >
-          <View className="w-full flex-row items-center justify-between">
-            <View className="px-2 py-1 rounded-sm bg-dark-surface/85">
-              <Text className="font-mono text-xs text-emerald">{afStatus}</Text>
-            </View>
-            <View className="px-2 py-1 rounded-sm bg-dark-surface/85">
-              <Text className="font-mono text-xs text-dark-on-surface">FULL LABEL</Text>
-            </View>
-          </View>
-
-          {isCapturing ? (
+          {isCapturingPhoto ? (
             <ActivityIndicator color="#10B981" size="small" />
+          ) : boxFeedback ? (
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                top: 0,
+                right: 0,
+                bottom: 0,
+                left: 0,
+                opacity: boxOpacity,
+                backgroundColor:
+                  boxFeedback.type === 'duplicate'
+                    ? 'rgba(239, 68, 68, 0.24)'
+                    : 'rgba(16, 185, 129, 0.20)',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 10,
+                paddingHorizontal: 16,
+              }}
+            >
+              <Animated.View
+                style={{
+                  width: 72,
+                  height: 72,
+                  borderRadius: 36,
+                  backgroundColor:
+                    boxFeedback.type === 'duplicate' ? '#EF4444' : '#10B981',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transform: [{ scale: boxScale }, { translateX: boxShakeX }],
+                }}
+              >
+                <MaterialIcons
+                  name={boxFeedback.type === 'duplicate' ? 'close' : 'check'}
+                  size={44}
+                  color={boxFeedback.type === 'duplicate' ? '#FFFFFF' : '#002113'}
+                />
+              </Animated.View>
+
+              <View
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 5,
+                  borderRadius: 999,
+                  backgroundColor:
+                    boxFeedback.type === 'duplicate' ? '#EF4444' : '#10B981',
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  className={`font-bold text-xs tracking-wide ${
+                    boxFeedback.type === 'duplicate' ? 'text-white' : 'text-on-emerald'
+                  }`}
+                >
+                  {boxFeedback.type === 'duplicate'
+                    ? boxFeedback.duplicateSourceList &&
+                      boxFeedback.duplicateSourceList !==
+                        (boxFeedback.isRefund ? 'refund' : 'normal')
+                      ? boxFeedback.duplicateSourceList === 'refund'
+                        ? 'DUPLICATE · IN REFUND'
+                        : 'DUPLICATE · IN SCANS'
+                      : 'DUPLICATE · SKIPPED'
+                    : `${boxFeedback.isRefund ? 'REFUND SAVED' : 'SAVED'} · ${boxFeedback.courier}`}
+                </Text>
+              </View>
+            </Animated.View>
           ) : (
-            <View className="w-12 h-0.5 bg-emerald/80 rounded-full" />
+            <View
+              className={`w-10 h-0.5 rounded-full ${
+                isRefundMode ? 'bg-duplicate/70' : 'bg-emerald/60'
+              }`}
+            />
           )}
 
-          <View className="px-2.5 py-1 rounded-sm bg-dark-surface/85">
-            <Text className="font-medium text-xs text-dark-on-surface">
-              Point at barcode or QR — auto-captures
-            </Text>
-          </View>
+          {!boxFeedback && !isCapturingPhoto ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                bottom: 10,
+                left: 10,
+                right: 10,
+                alignItems: 'center',
+              }}
+            >
+              <View
+                style={{
+                  backgroundColor: 'rgba(11, 15, 20, 0.78)',
+                  borderWidth: 1,
+                  borderColor: isRefundMode
+                    ? 'rgba(239, 68, 68, 0.75)'
+                    : 'rgba(16, 185, 129, 0.75)',
+                }}
+                className="flex-row items-center gap-1.5 rounded-full px-3 py-1"
+              >
+                <View
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: isRefundMode ? '#EF4444' : '#10B981',
+                  }}
+                />
+                <Text allowFontScaling={false} className="font-mono text-xs text-dark-on-surface">
+                  {totalCount > activeVerifiedCount
+                    ? `${isRefundMode ? 'REFUND' : 'SCANS'}: ${activeVerifiedCount} · TOTAL: ${totalCount}`
+                    : `${isRefundMode ? 'REFUND TOTAL' : 'TOTAL ITEMS'}: ${activeVerifiedCount}`}
+                </Text>
+              </View>
+            </View>
+          ) : null}
         </Pressable>
 
-        {/* Immediate Detection Banner */}
-        {lastFeedback ? (
+        {ignoredNotice ? (
+          <View className="px-3.5 py-2 rounded-full bg-dark-surface/90 border border-warning flex-row items-center gap-1.5">
+            <MaterialIcons name="block" size={15} color="#F59E0B" />
+            <Text className="font-medium text-xs text-dark-on-surface">{ignoredNotice}</Text>
+          </View>
+        ) : lastFeedback ? (
           <Pressable
-            onPress={() => router.push('/scan-feedback')}
-            className={`w-full rounded-md px-3 py-2.5 flex-row items-center justify-between gap-2 ${
-              lastFeedback.type === 'duplicate' ? 'bg-duplicate' : 'bg-emerald'
+            onPress={() =>
+              router.push({
+                pathname: '/parcel/[id]',
+                params: { id: lastFeedback.originalParcel?.id ?? lastFeedback.parcel.id },
+              })
+            }
+            className={`w-full max-w-[330px] rounded-xl px-3.5 py-2.5 flex-row items-center justify-between gap-2.5 ${
+              lastFeedback.type === 'duplicate'
+                ? 'bg-duplicate'
+                : lastFeedback.parcel.listType === 'refund'
+                ? 'bg-duplicate'
+                : 'bg-emerald'
             }`}
           >
             <View className="flex-row items-center gap-2 flex-1 min-w-0">
               <MaterialIcons
-                name={lastFeedback.type === 'duplicate' ? 'error' : 'check-circle'}
-                size={22}
-                color={lastFeedback.type === 'duplicate' ? '#FFFFFF' : '#002113'}
+                name={
+                  lastFeedback.type === 'duplicate'
+                    ? 'error'
+                    : lastFeedback.parcel.listType === 'refund'
+                    ? 'assignment-return'
+                    : 'check-circle'
+                }
+                size={20}
+                color={
+                  lastFeedback.type === 'duplicate' || lastFeedback.parcel.listType === 'refund'
+                    ? '#FFFFFF'
+                    : '#002113'
+                }
               />
               <View className="flex-1 min-w-0">
                 <Text
                   className={`font-mono text-sm ${
-                    lastFeedback.type === 'duplicate' ? 'text-white' : 'text-on-emerald'
+                    lastFeedback.type === 'duplicate' || lastFeedback.parcel.listType === 'refund'
+                      ? 'text-white'
+                      : 'text-on-emerald'
                   }`}
                   numberOfLines={1}
                 >
                   {lastFeedback.parcel.trackingNumber}
                 </Text>
                 <Text
-                  className={`font-medium text-xs ${
-                    lastFeedback.type === 'duplicate' ? 'text-white/90' : 'text-on-emerald'
+                  className={`font-medium text-[11px] ${
+                    lastFeedback.type === 'duplicate' || lastFeedback.parcel.listType === 'refund'
+                      ? 'text-white/90'
+                      : 'text-on-emerald'
                   }`}
                   numberOfLines={1}
                 >
                   {lastFeedback.type === 'duplicate'
-                    ? 'Duplicate blocked · Warning tone sounded'
-                    : `${lastFeedback.parcel.courier} · Label saved · Bell sounded`}
+                    ? lastFeedback.originalParcel &&
+                      lastFeedback.originalParcel.listType !== lastFeedback.parcel.listType
+                      ? `Already in ${
+                          lastFeedback.originalParcel.listType === 'refund'
+                            ? 'Refund/Cancel'
+                            : 'Scans'
+                        }`
+                      : 'Duplicate skipped'
+                    : lastFeedback.parcel.localImageUri
+                    ? `${lastFeedback.parcel.courier}${
+                        lastFeedback.parcel.listType === 'refund' ? ' · Refund' : ''
+                      } · Photo saved`
+                    : `${lastFeedback.parcel.courier}${
+                        lastFeedback.parcel.listType === 'refund' ? ' · Refund' : ''
+                      } · Tap camera to attach photo`}
                 </Text>
               </View>
             </View>
             <ImageActionIcon
               parcelId={lastFeedback.originalParcel?.id ?? lastFeedback.parcel.id}
+              hasImage={Boolean(
+                lastFeedback.originalParcel?.localImageUri ?? lastFeedback.parcel.localImageUri
+              )}
               variant="dark"
               size="sm"
             />
           </Pressable>
         ) : null}
+      </View>
 
-        {/* Camera Hardware Controls */}
-        <View className="flex-row items-center gap-3 bg-dark-surface-container-low/95 border border-dark-outline-variant rounded-full px-4 py-2">
+      {/* Bottom Camera Controls (Centered Shutter, Rear Camera Only, Manual Capture Only) */}
+      <View className="w-full flex-row items-center px-5 pb-[88px]">
+        {/* Left Controls */}
+        <View className="flex-1 flex-row items-center justify-end gap-2.5 pr-4">
           <Pressable
             onPress={toggleTorch}
             accessibilityLabel="Toggle flashlight"
-            className="w-10 h-10 rounded-full bg-dark-surface-container items-center justify-center"
+            className="w-11 h-11 rounded-full bg-dark-surface/85 border border-dark-outline-variant items-center justify-center active:opacity-80"
           >
             <MaterialIcons
               name={torchEnabled ? 'flashlight-on' : 'flashlight-off'}
@@ -367,101 +778,54 @@ export default function LiveScannerScreen() {
 
           <Pressable
             onPress={cycleZoom}
-            className="px-3 h-10 rounded-full bg-dark-surface-container items-center justify-center"
+            accessibilityLabel="Cycle zoom level"
+            className="px-3 h-11 rounded-full bg-dark-surface/85 border border-dark-outline-variant items-center justify-center active:opacity-80"
           >
             <Text className="font-mono text-xs text-dark-on-surface">
               {zoomLevel.toFixed(1)}x
             </Text>
           </Pressable>
+        </View>
 
+        {/* Dead-Center Shutter / Capture Button */}
+        <Pressable
+          onPress={() => void handleManualCapture()}
+          disabled={isCapturingPhoto}
+          accessibilityLabel="Capture photo for scanned waybill"
+          className="w-[68px] h-[68px] rounded-full border-[3px] border-white/90 bg-dark-surface/60 items-center justify-center active:opacity-85"
+        >
+          <View className="w-[54px] h-[54px] rounded-full bg-emerald items-center justify-center">
+            {isCapturingPhoto ? (
+              <ActivityIndicator color="#002113" size="small" />
+            ) : (
+              <MaterialIcons name="photo-camera" size={26} color="#002113" />
+            )}
+          </View>
+        </Pressable>
+
+        {/* Right Controls */}
+        <View className="flex-1 flex-row items-center justify-start gap-2.5 pl-4">
           <Pressable
             onPress={handleTapFocus}
-            accessibilityLabel="Tap to autofocus"
-            className="w-10 h-10 rounded-full bg-dark-surface-container items-center justify-center"
+            accessibilityLabel="Tap to focus"
+            className="w-11 h-11 rounded-full bg-dark-surface/85 border border-dark-outline-variant items-center justify-center active:opacity-80"
           >
             <MaterialIcons name="center-focus-strong" size={20} color="#F8FAFC" />
           </Pressable>
 
           <Pressable
-            onPress={flipCamera}
-            accessibilityLabel="Switch camera"
-            className="w-10 h-10 rounded-full bg-dark-surface-container items-center justify-center"
+            onPress={handleToggleQuickSound}
+            accessibilityLabel={anySoundEnabled ? 'Mute scan sounds' : 'Enable scan sounds'}
+            className={`w-11 h-11 rounded-full bg-dark-surface/85 border items-center justify-center active:opacity-80 ${
+              anySoundEnabled ? 'border-emerald' : 'border-dark-outline-variant'
+            }`}
           >
-            <MaterialIcons name="cameraswitch" size={20} color="#F8FAFC" />
+            <MaterialIcons
+              name={anySoundEnabled ? 'volume-up' : 'volume-off'}
+              size={20}
+              color={anySoundEnabled ? '#10B981' : '#94A3B8'}
+            />
           </Pressable>
-
-          <Pressable
-            onPress={handleManualCaptureOrSimulate}
-            accessibilityLabel="Capture or test scan"
-            className="w-10 h-10 rounded-full bg-emerald items-center justify-center"
-          >
-            <MaterialIcons name="photo-camera" size={20} color="#002113" />
-          </Pressable>
-        </View>
-      </View>
-
-      {/* Non-Obstructing Recent Scans Strip */}
-      <View className="px-4 pb-24">
-        <View className="bg-dark-surface-container-low/95 border border-dark-outline-variant rounded-md p-2.5 gap-1.5">
-          <View className="flex-row items-center justify-between px-1">
-            <Text className="font-medium text-xs text-dark-on-surface-variant">
-              RECENT SCANS
-            </Text>
-            <Pressable onPress={() => router.push('/(tabs)/parcels')}>
-              <Text className="font-medium text-xs text-emerald">View list</Text>
-            </Pressable>
-          </View>
-          {recentTwo.map((item) => (
-            <View
-              key={item.id}
-              className="flex-row items-center justify-between gap-2 px-2 py-1.5 rounded-sm bg-dark-surface-container"
-            >
-              <Pressable
-                onPress={() =>
-                  router.push({ pathname: '/parcel/[id]', params: { id: item.id } })
-                }
-                className="flex-row items-center gap-2 flex-1 min-w-0"
-              >
-                <View
-                  className={`w-2 h-2 rounded-full ${
-                    item.status === 'duplicate' ? 'bg-duplicate' : 'bg-emerald'
-                  }`}
-                />
-                <Text
-                  className={`font-mono text-xs flex-1 ${
-                    item.status === 'duplicate'
-                      ? 'text-dark-error'
-                      : 'text-dark-on-surface'
-                  }`}
-                  numberOfLines={1}
-                >
-                  {item.trackingNumber}
-                </Text>
-              </Pressable>
-
-              <View className="flex-row items-center gap-2">
-                <Text
-                  className={`font-medium text-xs ${
-                    item.status === 'duplicate'
-                      ? 'text-dark-error'
-                      : 'text-dark-on-surface-variant'
-                  }`}
-                >
-                  {item.status === 'duplicate' ? 'DUP' : item.courier} ·{' '}
-                  {formatTimeHms(item.scannedAt)}
-                </Text>
-                <Pressable
-                  onPress={() =>
-                    router.push({ pathname: '/viewer/[id]', params: { id: item.id } })
-                  }
-                  accessibilityLabel={`View image for ${item.trackingNumber}`}
-                  className="p-1"
-                >
-                  <MaterialIcons name="image" size={16} color="#10B981" />
-                </Pressable>
-              </View>
-            </View>
-          ))}
         </View>
       </View>
     </SafeAreaView>

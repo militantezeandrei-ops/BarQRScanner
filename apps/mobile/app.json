@@ -38,7 +38,6 @@
       "expo-router",
       "expo-sqlite",
       "expo-font",
-      "expo-audio",
       [
         "react-native-vision-camera",
         {

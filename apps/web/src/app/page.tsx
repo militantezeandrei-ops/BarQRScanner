@@ -114,19 +114,20 @@ export default function PersonalDashboardPage() {
             serviceLevel: r.service_level ?? undefined,
             barcodeFormat: r.barcode_format ?? 'CODE-128',
             status: r.status,
+            listType: r.list_type === 'refund' ? 'refund' : 'normal',
             batchId: String(r.batch_id ?? ''),
-            batchCode: String(r.batch_code ?? '#B-402'),
+            batchCode: String(r.batch_code ?? ''),
             staffId: String(r.staff_id ?? ''),
             staffName: String(r.staff_name ?? 'Personal'),
-            staffCode: String(r.staff_code ?? 'WH-0000'),
+            staffCode: String(r.staff_code ?? 'DEVICE'),
             scannedAt: String(r.scanned_at),
             localImageUri: null,
             remoteImagePath: r.image_path ?? null,
             remoteImageUrl: r.image_url ?? null,
             imageFilename: String(r.image_filename ?? `${r.tracking_number}.jpg`),
             imageSizeBytes: Number(r.image_size_bytes ?? 0),
-            imageWidth: Number(r.image_width ?? 1600),
-            imageHeight: Number(r.image_height ?? 1200),
+            imageWidth: Number(r.image_width ?? 0),
+            imageHeight: Number(r.image_height ?? 0),
             syncStatus: 'synced',
           }));
           parcelCount = mappedParcels.length;
@@ -277,33 +278,25 @@ export default function PersonalDashboardPage() {
           </div>
         ) : null}
 
-        {/* Hero Operational Banner */}
-        <section className="bg-dark-surface text-dark-on-surface rounded-lg p-6 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex flex-col gap-1.5">
+        {/* Minimal Header Banner */}
+        <section className="bg-dark-surface text-dark-on-surface rounded-lg px-6 py-4 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-dark-surface-container text-emerald text-xs font-semibold">
                 <Cloud className="w-3.5 h-3.5" />
-                {isSupabaseConfigured
-                  ? 'Supabase PostgreSQL Connected'
-                  : 'Demo Mode (Configure .env)'}
-              </span>
-              <span className="font-mono text-xs text-dark-on-surface-variant">
-                Click any row&apos;s photo icon to view the barcode/QR text label
+                {isSupabaseConfigured ? 'Synced' : 'Offline Preview'}
               </span>
             </div>
-            <h1 className="text-xl font-semibold">ScanTrack Personal Parcel Registry</h1>
-            <p className="text-xs text-dark-on-surface-variant">
-              Personal Mode · Barcode/QR Text Database (Images Stored Locally on Mobile Device)
-            </p>
+            <h1 className="text-xl font-semibold">ScanTrack</h1>
           </div>
 
           <button
             type="button"
             onClick={handleExportAll}
-            className="inline-flex items-center justify-center gap-2 bg-emerald text-on-emerald px-4 py-2.5 rounded-md text-sm font-semibold hover:opacity-95 shrink-0"
+            className="inline-flex items-center justify-center gap-2 bg-emerald text-on-emerald px-4 py-2 rounded-md text-sm font-semibold hover:opacity-95 shrink-0"
           >
             <Download className="w-4 h-4" />
-            Export All CSV ({parcels.length})
+            Export CSV ({parcels.length})
           </button>
         </section>
 

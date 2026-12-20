@@ -1,34 +1,311 @@
-import { CourierCode } from './types';
+import { CourierCode, ParcelDateGroup, ParcelRecord } from './types';
 
-export const COURIERS: CourierCode[] = ['UPS', 'FedEx', 'DHL', 'USPS', 'Other'];
+export const COURIERS: CourierCode[] = [
+  'LEX/Lazada',
+  'SPX/Shopee',
+  'Flash Express',
+  'J&T Express',
+  'XDE',
+  'YTO Express',
+  'J&T Cargo',
+  'Ninja Van',
+  'Drop Off',
+];
+
+export const COURIER_FOLDER_SLUG: Record<CourierCode, string> = {
+  'LEX/Lazada': 'LEX-Lazada',
+  'SPX/Shopee': 'SPX-Shopee',
+  'Flash Express': 'Flash-Express',
+  'J&T Express': 'JnT-Express',
+  XDE: 'XDE',
+  'YTO Express': 'YTO-Express',
+  'J&T Cargo': 'JnT-Cargo',
+  'Ninja Van': 'Ninja-Van',
+  'Drop Off': 'Drop-Off',
+};
+
+export interface CourierBrandColor {
+  bg: string;
+  text: string;
+  tintBg: string;
+  tintBorder: string;
+  tintText: string;
+}
+
+export const COURIER_COLORS: Record<CourierCode, CourierBrandColor> = {
+  'LEX/Lazada': {
+    bg: '#17259A',
+    text: '#FFFFFF',
+    tintBg: '#EEF2FF',
+    tintBorder: '#B4C2FA',
+    tintText: '#17259A',
+  },
+  'SPX/Shopee': {
+    bg: '#EE4D2D',
+    text: '#FFFFFF',
+    tintBg: '#FFF1EE',
+    tintBorder: '#FBBFB2',
+    tintText: '#C93618',
+  },
+  'Flash Express': {
+    bg: '#FFD600',
+    text: '#111827',
+    tintBg: '#FEFCE8',
+    tintBorder: '#FACC15',
+    tintText: '#854D0E',
+  },
+  'J&T Express': {
+    bg: '#E60012',
+    text: '#FFFFFF',
+    tintBg: '#FEF2F2',
+    tintBorder: '#FCA5A5',
+    tintText: '#B91C1C',
+  },
+  XDE: {
+    bg: '#0284C7',
+    text: '#FFFFFF',
+    tintBg: '#E0F2FE',
+    tintBorder: '#7DD3FC',
+    tintText: '#0369A1',
+  },
+  'YTO Express': {
+    bg: '#6D28D9',
+    text: '#FFFFFF',
+    tintBg: '#F3E8FF',
+    tintBorder: '#D8B4FE',
+    tintText: '#5B21B6',
+  },
+  'J&T Cargo': {
+    bg: '#15803D',
+    text: '#FFFFFF',
+    tintBg: '#DCFCE7',
+    tintBorder: '#86EFAC',
+    tintText: '#166534',
+  },
+  'Ninja Van': {
+    bg: '#9F1239',
+    text: '#FFFFFF',
+    tintBg: '#FFF1F2',
+    tintBorder: '#FDA4AF',
+    tintText: '#881337',
+  },
+  'Drop Off': {
+    bg: '#0D9488',
+    text: '#FFFFFF',
+    tintBg: '#F0FDFA',
+    tintBorder: '#99F6E4',
+    tintText: '#0F766E',
+  },
+};
+
+export interface CourierMatchResult {
+  valid: boolean;
+  normalizedCode: string;
+  courier: CourierCode | null;
+  reason?: string;
+}
+
+const REJECTED_PREFIXES = [
+  'http:',
+  'https:',
+  'www.',
+  'ftp:',
+  'mailto:',
+  'tel:',
+  'sms:',
+  'smsto:',
+  'geo:',
+  'wifi:',
+  'begin:',
+  'upi:',
+  'gcash:',
+  'maya:',
+  'shopee:',
+  'lazada:',
+];
+
+const REJECTED_CHARS_REGEX = /[/?&=#:@;{}[\]<>\\|"'`]/;
+const DOMAIN_TLD_REGEX =
+  /\.(com|ph|net|org|io|co|me|app|gov|edu|info|biz|ly|gg|xyz|tv|shop|store|site|online)\b/i;
+const PH_PHONE_REGEX = /^(09\d{9}|639\d{9})$/;
+
+const PH_COURIER_PATTERNS: Array<{ courier: CourierCode; patterns: RegExp[] }> = [
+  {
+    courier: 'SPX/Shopee',
+    patterns: [
+      /^SPEPH[A-Z0-9]{10,16}$/,
+      /^SPXPH[A-Z0-9]{10,16}$/,
+      /^SPX\d{10,16}[A-Z]?$/,
+      /^PH\d{12,15}[A-Z]?$/,
+    ],
+  },
+  {
+    courier: 'LEX/Lazada',
+    patterns: [
+      /^LEXPH[A-Z0-9]{8,16}$/,
+      /^LXPH[A-Z0-9]{8,16}$/,
+      /^LEL[A-Z0-9]{8,16}$/,
+      /^LZD[A-Z0-9]{8,16}$/,
+      /^MPDS-\d{6,12}-\d{3,6}$/,
+      /^MP\d{8,14}$/,
+      /^[A-Z]\d{2}MP\d{8,14}$/,
+      /^(MY|PH)MP\d{8,14}$/,
+    ],
+  },
+  {
+    courier: 'Ninja Van',
+    patterns: [
+      /^NV(PH|PK|SG)[A-Z0-9]{8,16}$/,
+      /^NLPH[A-Z0-9]{8,16}$/,
+      /^SHP[A-Z0-9]{6,14}NV$/,
+      /^NJV[A-Z0-9]{8,16}$/,
+      /^TKPH\d{9,14}$/,
+    ],
+  },
+  {
+    courier: 'XDE',
+    patterns: [
+      /^XDE[A-Z0-9]{7,16}$/,
+      /^XS[MW]\d{10,14}$/,
+      /^XMX[A-Z0-9]{8,14}$/,
+    ],
+  },
+  {
+    courier: 'YTO Express',
+    patterns: [
+      /^YT\d{10,16}$/,
+      /^YTO[A-Z0-9]{8,16}$/,
+      /^YTP[A-Z0-9]{8,16}$/,
+    ],
+  },
+  {
+    courier: 'Flash Express',
+    patterns: [
+      /^P(?!H)(?=(?:.*\d){4,})[A-Z0-9]{11,15}$/,
+      /^F(E|EX|LPH)[A-Z0-9]{8,15}$/,
+    ],
+  },
+  {
+    courier: 'J&T Cargo',
+    patterns: [
+      /^200\d{9,12}$/,
+      /^JTC(ARGO)?[A-Z0-9]{6,15}$/,
+      /^CG\d{10,14}$/,
+    ],
+  },
+  {
+    courier: 'J&T Express',
+    patterns: [
+      /^JT(?!C)\d{10,14}$/,
+      /^JTE[A-Z0-9]{8,14}$/,
+      /^J[DOP]\d{10,12}$/,
+      /^(35|6\d|7\d|8\d|9\d)\d{10}$/,
+    ],
+  },
+  {
+    courier: 'Drop Off',
+    patterns: [/^(DO|DOP|DRP|DROP|RTS)[A-Z0-9-]{6,16}$/],
+  },
+];
+
+export function validateAndDetectPhCourier(
+  rawValue: string,
+  options?: { dropOffMode?: boolean }
+): CourierMatchResult {
+  const trimmed = rawValue.trim();
+  if (!trimmed) {
+    return { valid: false, normalizedCode: '', courier: null, reason: 'Empty code' };
+  }
+
+  if (/\s/.test(trimmed)) {
+    return {
+      valid: false,
+      normalizedCode: trimmed.toUpperCase(),
+      courier: null,
+      reason: 'Contains whitespace',
+    };
+  }
+
+  const lower = trimmed.toLowerCase();
+  if (
+    REJECTED_PREFIXES.some((prefix) => lower.startsWith(prefix)) ||
+    trimmed.includes('://') ||
+    REJECTED_CHARS_REGEX.test(trimmed) ||
+    DOMAIN_TLD_REGEX.test(trimmed)
+  ) {
+    return {
+      valid: false,
+      normalizedCode: trimmed.toUpperCase(),
+      courier: null,
+      reason: 'Links excluded',
+    };
+  }
+
+  const code = trimmed.toUpperCase();
+
+  if (
+    code.length < 8 ||
+    code.length > 30 ||
+    !/^[A-Z0-9-]+$/.test(code) ||
+    code.startsWith('-') ||
+    code.endsWith('-') ||
+    code.includes('--')
+  ) {
+    return {
+      valid: false,
+      normalizedCode: code,
+      courier: null,
+      reason: 'Not a PH courier format',
+    };
+  }
+
+  if (PH_PHONE_REGEX.test(code)) {
+    return {
+      valid: false,
+      normalizedCode: code,
+      courier: null,
+      reason: 'Phone numbers excluded',
+    };
+  }
+
+  for (const entry of PH_COURIER_PATTERNS) {
+    if (entry.patterns.some((regex) => regex.test(code))) {
+      return {
+        valid: true,
+        normalizedCode: code,
+        courier: options?.dropOffMode ? 'Drop Off' : entry.courier,
+      };
+    }
+  }
+
+  if (options?.dropOffMode && /^(?=(?:.*\d){4,})[A-Z0-9-]{8,24}$/.test(code)) {
+    return {
+      valid: true,
+      normalizedCode: code,
+      courier: 'Drop Off',
+    };
+  }
+
+  return {
+    valid: false,
+    normalizedCode: code,
+    courier: null,
+    reason: 'Not a PH courier format',
+  };
+}
 
 export function detectCourierFromTracking(rawTracking: string): {
   courier: CourierCode;
   serviceLevel: string;
-} {
-  const code = rawTracking.trim().toUpperCase();
-
-  // UPS: starts with 1Z (18 chars) or T + 10 digits
-  if (/^1Z[A-Z0-9]{10,18}$/.test(code) || /^T\d{10}$/.test(code)) {
-    return { courier: 'UPS', serviceLevel: 'UPS Ground' };
+} | null {
+  const match = validateAndDetectPhCourier(rawTracking);
+  if (!match.valid || !match.courier) {
+    return null;
   }
-
-  // USPS: 20-22 digits starting with 94, 92, 93, 95 or 13-char international ending US
-  if (/^(94|92|93|95)\d{18,22}$/.test(code) || /^[A-Z]{2}\d{9}US$/.test(code)) {
-    return { courier: 'USPS', serviceLevel: 'USPS Priority' };
-  }
-
-  // DHL: JD01... or 10 digits or JJDs
-  if (/^(JD|JJD)\d{12,20}$/.test(code) || /^\d{10}$/.test(code)) {
-    return { courier: 'DHL', serviceLevel: 'DHL Express' };
-  }
-
-  // FedEx: 12, 15, or 20-22 digits (common 794..., 612..., 02...)
-  if (/^\d{12}$/.test(code) || /^\d{15}$/.test(code) || /^(96|02|61)\d{18,20}$/.test(code)) {
-    return { courier: 'FedEx', serviceLevel: 'FedEx Priority' };
-  }
-
-  return { courier: 'Other', serviceLevel: 'Standard Parcel' };
+  return {
+    courier: match.courier,
+    serviceLevel: match.courier,
+  };
 }
 
 export function sanitizeFilenameSegment(input: string): string {
@@ -51,7 +328,8 @@ export function buildOrganizedImagePath(
   const dateFolder = formatDateFolder(isoDate);
   const safeTracking = sanitizeFilenameSegment(trackingNumber);
   const filename = `${safeTracking}.jpg`;
-  const folderPath = `${dateFolder}/${courier}`;
+  const folderSlug = COURIER_FOLDER_SLUG[courier];
+  const folderPath = `${dateFolder}/${folderSlug}`;
   return {
     folderPath,
     filename,
@@ -71,6 +349,58 @@ export function formatShortDateTime(isoDate: string): string {
   const d = new Date(isoDate);
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return `${months[d.getMonth()]} ${d.getDate()}, ${formatTimeHms(isoDate)}`;
+}
+
+export function formatDateTime(isoDate: string): string {
+  return `${formatDateFolder(isoDate)} ${formatTimeHms(isoDate)}`;
+}
+
+export function formatDateHeading(dateKey: string, referenceDate: Date = new Date()): string {
+  const todayKey = formatDateFolder(referenceDate.toISOString());
+  const yesterday = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate() - 1
+  );
+  const yesterdayKey = formatDateFolder(yesterday.toISOString());
+
+  if (dateKey === todayKey) {
+    return `${dateKey} · Today`;
+  }
+  if (dateKey === yesterdayKey) {
+    return `${dateKey} · Yesterday`;
+  }
+
+  const parts = dateKey.split('-').map((part) => Number(part));
+  if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+    const [year, month, day] = parts;
+    const localDate = new Date(year, month - 1, day);
+    const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `${dateKey} · ${weekdays[localDate.getDay()]}, ${months[localDate.getMonth()]} ${localDate.getDate()}`;
+  }
+
+  return dateKey;
+}
+
+export function groupParcelsByDate(parcels: ParcelRecord[]): ParcelDateGroup[] {
+  const grouped = new Map<string, ParcelRecord[]>();
+
+  for (const parcel of parcels) {
+    const dateKey = formatDateFolder(parcel.scannedAt);
+    const list = grouped.get(dateKey) ?? [];
+    list.push(parcel);
+    grouped.set(dateKey, list);
+  }
+
+  return Array.from(grouped.entries())
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([date, list]) => ({
+      date,
+      parcels: list.sort(
+        (a, b) => new Date(b.scannedAt).getTime() - new Date(a.scannedAt).getTime()
+      ),
+    }));
 }
 
 export function formatBytes(bytes: number): string {

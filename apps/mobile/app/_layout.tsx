@@ -1,7 +1,8 @@
 import '../global.css';
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { Stack } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
@@ -17,6 +18,7 @@ import {
 import { useAuthStore } from '../src/store/useAuthStore';
 import { useScannerStore } from '../src/store/useScannerStore';
 import { useSyncStore } from '../src/store/useSyncStore';
+import { preloadSounds } from '../src/lib/sound';
 import { DynamicIslandNotification } from '../src/components/DynamicIslandNotification';
 
 export default function RootLayout() {
@@ -24,7 +26,8 @@ export default function RootLayout() {
   const hydrateScanner = useScannerStore((s) => s.hydrate);
   const initNetworkListener = useSyncStore((s) => s.initNetworkListener);
 
-  const [fontsLoaded] = useFonts({
+  const [fontTimedOut, setFontTimedOut] = useState(false);
+  const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_600SemiBold,
     Inter_700Bold,
@@ -32,14 +35,49 @@ export default function RootLayout() {
     JetBrainsMono_600SemiBold,
   });
 
+  const isAppReady = fontsLoaded || Boolean(fontError) || fontTimedOut;
+
   useEffect(() => {
-    hydrateSession();
-    hydrateScanner();
-    const unsub = initNetworkListener();
-    return () => unsub();
+    const timer = setTimeout(() => {
+      setFontTimedOut(true);
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (isAppReady) {
+      SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [isAppReady]);
+
+  useEffect(() => {
+    void preloadSounds();
+    try {
+      void hydrateSession();
+    } catch (err) {
+      console.warn('[ScanTrack] Session hydration error:', err);
+    }
+    try {
+      void hydrateScanner();
+    } catch (err) {
+      console.warn('[ScanTrack] Scanner hydration error:', err);
+    }
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = initNetworkListener();
+    } catch (err) {
+      console.warn('[ScanTrack] Network listener error:', err);
+    }
+    return () => {
+      try {
+        unsub?.();
+      } catch {
+        // Ignore listener cleanup errors
+      }
+    };
   }, [hydrateSession, hydrateScanner, initNetworkListener]);
 
-  if (!fontsLoaded) {
+  if (!isAppReady) {
     return null;
   }
 

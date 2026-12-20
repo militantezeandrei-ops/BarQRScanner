@@ -11,19 +11,27 @@ import { ImageActionIcon } from '../src/components/ImageActionIcon';
 
 export default function ScanFeedbackScreen() {
   const router = useRouter();
-  const parcels = useScannerStore((s) => s.parcels);
+  const totalCount = useScannerStore((s) => s.totalCount);
   const lastFeedback = useScannerStore((s) => s.lastFeedback);
   const clearLastFeedback = useScannerStore((s) => s.clearLastFeedback);
+
+  const fallbackParcels =
+    !lastFeedback ? useScannerStore.getState().parcels : [];
 
   const verifiedSample =
     lastFeedback?.type === 'success'
       ? lastFeedback.parcel
-      : parcels.find((p) => p.status === 'verified') ?? parcels[0];
+      : fallbackParcels.find((p) => p.status === 'verified') ?? fallbackParcels[0];
 
   const dupSample =
     lastFeedback?.type === 'duplicate'
       ? lastFeedback.parcel
-      : parcels.find((p) => p.status === 'duplicate');
+      : fallbackParcels.find((p) => p.status === 'duplicate');
+
+  const dupOriginalList =
+    lastFeedback?.type === 'duplicate'
+      ? lastFeedback.originalParcel?.listType ?? null
+      : null;
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-dark-surface">
@@ -34,7 +42,7 @@ export default function ScanFeedbackScreen() {
         dark
         rightSlot={
           <Text className="font-mono text-xs text-emerald">
-            #{parcels.length.toLocaleString()}
+            #{totalCount.toLocaleString()}
           </Text>
         }
       />
@@ -58,17 +66,18 @@ export default function ScanFeedbackScreen() {
             </View>
 
             <View className="flex-row items-center gap-3">
-              <ImageActionIcon parcelId={verifiedSample.id} variant="dark" size="lg" />
+              <ImageActionIcon
+                parcelId={verifiedSample.id}
+                hasImage={Boolean(verifiedSample.localImageUri)}
+                variant="dark"
+                size="lg"
+              />
               <View className="flex-1 min-w-0 gap-0.5">
                 <Text className="font-mono-bold text-base text-dark-on-surface" numberOfLines={1}>
                   {verifiedSample.trackingNumber}
                 </Text>
                 <Text className="font-sans text-xs text-dark-on-surface-variant">
-                  {verifiedSample.serviceLevel ?? verifiedSample.courier} ·{' '}
-                  {formatTimeHms(verifiedSample.scannedAt)}
-                </Text>
-                <Text className="font-mono text-xs text-emerald" numberOfLines={1}>
-                  {verifiedSample.remoteImagePath ?? verifiedSample.imageFilename}
+                  {verifiedSample.courier} · {formatTimeHms(verifiedSample.scannedAt)}
                 </Text>
               </View>
             </View>
@@ -86,19 +95,19 @@ export default function ScanFeedbackScreen() {
                 }
                 className="flex-1 bg-dark-surface-container border border-dark-outline py-2.5 rounded-md items-center"
               >
-                <Text className="font-medium text-xs text-dark-on-surface">View parcel</Text>
+                <Text className="font-medium text-xs text-dark-on-surface">Details</Text>
               </Pressable>
             </View>
           </View>
         ) : null}
 
-        {/* State 2: Duplicate Warning Card (NO inline thumbnail; clickable icon opens viewer) */}
+        {/* State 2: Duplicate Warning Card */}
         {dupSample ? (
           <View className="bg-dark-surface-container-low border border-duplicate rounded-lg p-4 gap-3.5">
             <View className="flex-row items-center justify-between">
               <View className="flex-row items-center gap-1.5 px-3 py-1 rounded-full bg-duplicate">
                 <MaterialIcons name="error" size={16} color="#FFFFFF" />
-                <Text className="font-medium text-xs text-white">Duplicate Blocked</Text>
+                <Text className="font-medium text-xs text-white">Duplicate Skipped</Text>
               </View>
               <View className="flex-row items-center gap-1">
                 <MaterialIcons name="volume-up" size={16} color="#F87171" />
@@ -109,6 +118,7 @@ export default function ScanFeedbackScreen() {
             <View className="flex-row items-center gap-3">
               <ImageActionIcon
                 parcelId={dupSample.duplicateOfId ?? dupSample.id}
+                hasImage={Boolean(dupSample.localImageUri)}
                 variant="dark"
                 size="lg"
               />
@@ -117,12 +127,15 @@ export default function ScanFeedbackScreen() {
                   {dupSample.trackingNumber}
                 </Text>
                 <Text className="font-sans text-xs text-dark-error">
-                  Already scanned at{' '}
-                  {formatTimeHms(dupSample.duplicateOriginalTime ?? dupSample.scannedAt)} by{' '}
-                  {dupSample.duplicateOriginalStaff ?? dupSample.staffName}
-                </Text>
-                <Text className="font-sans text-xs text-dark-on-surface-variant">
-                  Skipped · No duplicate record created
+                  {dupOriginalList
+                    ? `Already in ${
+                        dupOriginalList === 'refund' ? 'Refund/Cancel' : 'Scans'
+                      } · ${formatTimeHms(
+                        dupSample.duplicateOriginalTime ?? dupSample.scannedAt
+                      )}`
+                    : `Already scanned at ${formatTimeHms(
+                        dupSample.duplicateOriginalTime ?? dupSample.scannedAt
+                      )}`}
                 </Text>
               </View>
             </View>

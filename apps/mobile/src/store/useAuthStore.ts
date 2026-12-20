@@ -6,12 +6,12 @@ const PROFILE_STORAGE_KEY = 'scantrack_personal_profile_v1';
 
 const DEFAULT_PERSONAL_PROFILE: StaffProfile = {
   id: 'personal-device',
-  staffCode: 'PERSONAL',
-  fullName: 'Personal Scanner',
+  staffCode: 'DEVICE',
+  fullName: 'Personal',
   email: 'local@device',
   role: 'admin',
-  hubName: 'Personal Hub',
-  bayName: 'Local Device',
+  hubName: 'Device',
+  bayName: 'Device',
 };
 
 interface AuthState {

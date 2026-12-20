@@ -1,6 +1,17 @@
-export type CourierCode = 'UPS' | 'FedEx' | 'DHL' | 'USPS' | 'Other';
+export type CourierCode =
+  | 'LEX/Lazada'
+  | 'SPX/Shopee'
+  | 'Flash Express'
+  | 'J&T Express'
+  | 'XDE'
+  | 'YTO Express'
+  | 'J&T Cargo'
+  | 'Ninja Van'
+  | 'Drop Off';
 
 export type ParcelStatus = 'verified' | 'duplicate';
+
+export type ParcelListType = 'normal' | 'refund';
 
 export type SyncStatus = 'pending' | 'uploading' | 'synced' | 'failed';
 
@@ -28,8 +39,8 @@ export interface StaffProfile {
 
 export interface BatchRecord {
   id: string;
-  code: string; // e.g., "#B-402"
-  name: string; // e.g., "Morning Inbound Sort"
+  code: string;
+  name: string;
   status: BatchStatus;
   startedAt: string; // ISO string
   closedAt: string | null;
@@ -46,9 +57,10 @@ export interface ParcelRecord {
   id: string;
   trackingNumber: string;
   courier: CourierCode;
-  serviceLevel?: string; // e.g. "UPS Ground"
+  serviceLevel?: string;
   barcodeFormat: BarcodeFormat;
   status: ParcelStatus;
+  listType: ParcelListType;
   batchId: string;
   batchCode: string;
   staffId: string;
@@ -56,9 +68,9 @@ export interface ParcelRecord {
   staffCode: string;
   scannedAt: string; // ISO string
   localImageUri: string | null;
-  remoteImagePath: string | null; // e.g. "2026-12-18/UPS/1Z999AA10123456784.jpg"
+  remoteImagePath: string | null; // e.g. "2026-12-20/SPX-Shopee/SPEPH061234567890.jpg"
   remoteImageUrl: string | null;
-  imageFilename: string; // e.g. "1Z999AA10123456784.jpg"
+  imageFilename: string; // e.g. "SPEPH061234567890.jpg"
   imageSizeBytes: number;
   imageWidth: number;
   imageHeight: number;
@@ -68,11 +80,16 @@ export interface ParcelRecord {
   duplicateOriginalStaff?: string | null;
 }
 
+export interface ParcelDateGroup {
+  date: string; // YYYY-MM-DD
+  parcels: ParcelRecord[];
+}
+
 export interface SyncQueueItem {
   id: string;
   parcelId: string;
   trackingNumber: string;
-  operation: 'upsert_parcel' | 'upload_image' | 'delete_parcel' | 'upsert_batch';
+  operation: 'upsert_parcel' | 'delete_parcel' | 'upsert_batch';
   payloadJson: string;
   status: 'queued' | 'uploading' | 'failed';
   retryCount: number;
@@ -84,7 +101,6 @@ export interface SyncQueueItem {
 
 export interface ScannerSettings {
   continuousAutoScan: boolean;
-  autoCapturePhoto: boolean;
   blockDuplicates: boolean;
   successBellEnabled: boolean;
   duplicateSoundEnabled: boolean;
@@ -94,10 +110,9 @@ export interface ScannerSettings {
 export interface CsvExportRow {
   tracking_number: string;
   courier: string;
-  timestamp: string;
-  staff: string;
-  status: string;
-  batch_id: string;
+  list_type: string;
   barcode_format: string;
-  image_filename: string;
+  scan_date: string;
+  scan_time: string;
+  status: string;
 }

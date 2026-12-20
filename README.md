@@ -1,90 +1,114 @@
-# ScanTrack — Warehouse Parcel QR/Barcode Scanner & Admin Dashboard
+# ScanTrack — Personal Mode Barcode/QR Scanner & Dashboard
 
-Production logistics monorepo built with **TypeScript**, **React Native (Expo + EAS)**, **Expo Router**, **VisionCamera + ML Kit**, **Expo SQLite**, **Zustand**, **Supabase (PostgreSQL, Auth, Storage)**, **PapaParse**, **Expo FileSystem + Expo Sharing**, **Expo Audio**, **NativeWind**, and a **Next.js + Tailwind CSS** Admin Web Dashboard.
+Personal-mode logistics monorepo built with **TypeScript**, **React Native (Expo SDK 52 + EAS)**, **Expo Router**, **VisionCamera + ML Kit**, **Expo SQLite**, **Zustand**, **Supabase PostgreSQL** (text + date/time sync only, no sign-in required), **PapaParse**, **Expo FileSystem + Expo Sharing**, **Expo Audio**, **NativeWind**, and a **Next.js 14 + Tailwind CSS** dashboard.
 
-Design tokens, layouts, and workflows follow the `ScanTrack` design system in `stitch_parcel_scanner_management_ui/`.
-
-> **Icon-Triggered Image Viewing Rule:** Parcel label photos are **never displayed inline** in dashboards, parcel lists, detail cards, image archives, or admin tables. Instead, every parcel row/card renders a clickable **Image Icon** (`ImageActionIcon` on mobile, photo icon button on web). Tapping/clicking the icon opens the dedicated dark full-screen image viewer (`apps/mobile/app/viewer/[id].tsx` on mobile, `ImageViewerModal.tsx` on web) with `Fit / 1.5x / 2.5x` zoom, metadata, download, and share controls.
+> **Local-Only Photo & Text-Only Cloud Sync Rule:**
+> - **Label photos are saved strictly locally** on your phone under `ScanTrack/<YYYY-MM-DD>/<Courier>/<tracking>.jpg` and are **never uploaded** to Supabase Storage.
+> - **Only barcode/QR text + date/time metadata** (`tracking_number`, `barcode_format`, `scanned_at`, courier, batch, status) sync to Supabase PostgreSQL automatically when online.
+> - **Icon-Triggered Image Viewing:** Label photos are never rendered inline in lists or tables; tap the **Image Icon** (`ImageActionIcon`) to open the dark full-screen viewer (`apps/mobile/app/viewer/[id].tsx` on mobile, `ImageViewerModal.tsx` text-label notice modal on web).
 
 ---
 
-## Complete Technology Stack
+## Technology Stack
 
 | Layer | Technology | Implementation |
 |---|---|---|
 | Language | TypeScript | Strict TypeScript across `packages/shared`, `apps/mobile`, `apps/web` |
-| Mobile framework | React Native | `apps/mobile` (Android/iOS) |
-| Development platform | Expo + EAS | `apps/mobile/app.json`, `apps/mobile/eas.json` |
-| Navigation | Expo Router | `apps/mobile/app/` (5-item tab bar + stack/modal routes) |
-| Camera | VisionCamera | `apps/mobile/app/(tabs)/scanner.tsx` (`react-native-vision-camera`) |
-| Barcode engine | ML Kit | `apps/mobile/src/lib/barcodeEngine.ts` + VisionCamera ML Kit code scanner |
+| Mobile framework | React Native (Expo SDK 52 + EAS) | `apps/mobile` (`app.json`, `eas.json`) |
+| Navigation | Expo Router | Floating **Dynamic Island** capsule nav + stack/modal routes |
+| Camera & barcode engine | VisionCamera + ML Kit | `apps/mobile/app/(tabs)/scanner.tsx` + `src/lib/barcodeEngine.ts` |
 | Local database | Expo SQLite | `apps/mobile/src/lib/sqlite.ts` (`batches`, `parcels`, `sync_queue`) |
-| State management | Zustand | `useAuthStore`, `useScannerStore`, `useSyncStore` |
-| Cloud database | Supabase PostgreSQL | `supabase/migrations/001_initial_schema.sql` |
-| Authentication | Supabase Auth | Mobile `app/login.tsx` + Web `src/app/login/page.tsx` |
-| Image storage | Supabase Storage | `parcel-images` bucket (`<YYYY-MM-DD>/<Courier>/<tracking>.jpg`) |
-| Offline sync | Custom SQLite sync queue | `apps/mobile/src/lib/syncQueue.ts` + `@react-native-community/netinfo` |
-| CSV generation | PapaParse | `packages/shared/src/csv.ts` |
-| File sharing | Expo FileSystem + Expo Sharing | `apps/mobile/src/lib/exportService.ts`, `imageStorage.ts` |
-| Sound | Expo Audio | `apps/mobile/src/lib/sound.ts` + `assets/sounds/*.wav` |
-| Web dashboard | Next.js (App Router) | `apps/web` |
-| Mobile styling | NativeWind | `apps/mobile/tailwind.config.js` + `global.css` |
-| Web styling | Tailwind CSS | `apps/web/tailwind.config.ts` |
+| Local photo storage | Expo FileSystem + MediaLibrary | `apps/mobile/src/lib/imageStorage.ts` (`YYYY-MM-DD/<Courier>/<tracking>.jpg`) |
+| State management | Zustand | `useAuthStore`, `useScannerStore`, `useSyncStore`, `useNotificationStore` |
+| Cloud database (optional) | Supabase PostgreSQL (no Auth) | `supabase/migrations/001`–`004` (text & date/time metadata only) |
+| Offline sync | Custom SQLite sync queue | `apps/mobile/src/lib/syncQueue.ts` + auto-sync on scan & reconnect |
+| CSV export | PapaParse | `packages/shared/src/csv.ts` (sorted newest-first with `scan_date` & `scan_time`) |
+| Audio & haptics | Expo Audio + Expo Haptics | `apps/mobile/src/lib/sound.ts` + `assets/sounds/*.wav` |
+| Web dashboard | Next.js 14 (App Router) + Tailwind | `apps/web` (date-grouped table, per-day CSV export, Realtime sync) |
 
 ---
 
 ## Repository Structure
 
 ```text
-├── packages/shared/              # Shared types, courier auto-detection, PapaParse CSV, ScanTrack colors
+├── packages/shared/              # Shared types, courier detection, date grouping/formatting, PapaParse CSV
 ├── supabase/
 │   ├── config.toml
-│   └── migrations/001_initial_schema.sql
+│   └── migrations/
+│       ├── 001_initial_schema.sql
+│       ├── 002_auth_triggers_and_policies.sql
+│       ├── 003_personal_no_auth_text_only.sql
+│       └── 004_date_organized_text_view.sql   # Optional daily SQL summary views
 ├── apps/mobile/                  # Expo + React Native + Expo Router + NativeWind app
-│   ├── app/                      # All 15 ScanTrack screens
+│   ├── app/                      # Screens (tabs grouped by date + details/organizer/viewer/export/sync)
 │   ├── assets/sounds/            # success-bell.wav & duplicate-alert.wav
-│   └── src/                      # SQLite, SyncQueue, VisionCamera/ML Kit, Expo Audio, Zustand stores
-└── apps/web/                     # Next.js + Tailwind CSS Admin Dashboard
+│   └── src/                      # SQLite, local photo storage, text-only sync queue, VisionCamera/ML Kit
+└── apps/web/                     # Next.js 14 + Tailwind CSS date-grouped registry dashboard
 ```
 
 ---
 
 ## Getting Started
 
-### Prerequisites
-- **Node.js 20+** and **npm 10+**
-- **EAS CLI** (`npm install -g eas-cli`) for Android/iOS native builds (required for `react-native-vision-camera` & ML Kit native modules)
-- A **Supabase** project (optional — both mobile and web work out-of-the-box in Offline / Demo mode if `.env` keys are omitted)
-
 ### 1. Install dependencies
 ```bash
 npm install
 ```
 
-### 2. Configure Supabase
-1. Run `supabase/migrations/001_initial_schema.sql` in your Supabase SQL Editor (creates `profiles`, `batches`, `parcels`, `sync_logs`, RLS policies, and the `parcel-images` storage bucket).
+### 2. Configure Supabase (Optional — Text & Date/Time Sync Only)
+Both mobile and web work offline/demo-mode out of the box if `.env` keys are omitted. To sync barcode/QR text + scan date/time between your phone and the web dashboard:
+
+1. Create a Supabase project and run these migrations in order in the Supabase SQL Editor:
+   - `supabase/migrations/001_initial_schema.sql`
+   - `supabase/migrations/002_auth_triggers_and_policies.sql`
+   - `supabase/migrations/003_personal_no_auth_text_only.sql`
+   - `supabase/migrations/004_date_organized_text_view.sql` *(optional read-only daily views)*
 2. Copy environment templates and fill in your Supabase URL & Anon Key:
    - `apps/mobile/.env.example` → `apps/mobile/.env`
    - `apps/web/.env.example` → `apps/web/.env.local`
+3. For EAS cloud APK builds, also add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` as EAS environment variables.
 
-### 3. Run the Next.js Admin Web Dashboard
+---
+
+## Run on Your Phone
+
+> **Note:** Because `react-native-vision-camera` and `@react-native-ml-kit/barcode-scanning` include native Android/iOS code, use a standalone APK or dev client build rather than Expo Go.
+
+### Option A (Easiest): Standalone Android APK via EAS Cloud Build
 ```bash
-npm run web
+npm install -g eas-cli
+eas login
+npm --workspace=@scantrack/mobile run build:preview
 ```
-Open `http://localhost:3000`.
+Scan the QR code or open the link from EAS on your Android phone to download and install the standalone APK.
 
-### 4. Build & Run the Expo Mobile App (VisionCamera + ML Kit)
-Because `react-native-vision-camera` and `@react-native-ml-kit/barcode-scanning` use native Android/iOS modules, run via a Dev Client or EAS Build rather than Expo Go:
-
+### Option B: Development Client APK (Live JS Reloading)
+`expo-dev-client` is configured so you can also build a development client APK:
 ```bash
-# Local native Android build
-npm run mobile:android
-
-# Or cloud EAS development APK
 npm --workspace=@scantrack/mobile run build:dev
 ```
+Install it on your phone and start Metro with `npm run mobile`.
 
-### 5. Typecheck All Workspaces
+### Option C: Local USB Android Build (JDK 17 + Android Studio/SDK)
 ```bash
+adb devices
+npm run mobile:android
+```
+
+---
+
+## Web Dashboard & Verification
+
+```bash
+# Start Next.js dashboard on http://localhost:3000
+npm run web
+
+# Run shared unit tests
+npm --workspace=@scantrack/shared run test
+
+# Typecheck all 3 workspaces
 npm run typecheck
+
+# Production Next.js build
+npm run web:build
 ```
