@@ -21,6 +21,7 @@ interface FolderModalProps {
   mode: 'create' | 'manage';
   listType: ParcelListType;
   folder?: FolderRecord | null;
+  parentPath?: string;
   existingFolders?: FolderRecord[];
   activeFolderId?: string | null;
   folderCounts?: Record<string, number>;
@@ -31,7 +32,8 @@ interface FolderModalProps {
   onSelectFolder?: (folderId: string | null) => void;
   onRename?: (id: string, nextName: string) => Promise<void>;
   onToggleAnyCourier?: (id: string) => Promise<void>;
-  onDelete?: (id: string) => Promise<void>;
+  onRequestMove?: (folder: FolderRecord) => void;
+  onDelete?: (id: string) => void | Promise<void>;
 }
 
 export function FolderModal({
@@ -39,6 +41,7 @@ export function FolderModal({
   mode,
   listType,
   folder,
+  parentPath,
   existingFolders = [],
   activeFolderId = null,
   folderCounts = {},
@@ -49,6 +52,7 @@ export function FolderModal({
   onSelectFolder,
   onRename,
   onToggleAnyCourier,
+  onRequestMove,
   onDelete,
 }: FolderModalProps) {
   const [rendered, setRendered] = useState(visible);
@@ -260,7 +264,9 @@ export function FolderModal({
                 </Text>
                 <Text style={styles.subtitle}>
                   {mode === 'create'
-                    ? `Saves scans directly inside this ${listLabel} folder`
+                    ? parentPath
+                      ? `Inside Home / ${parentPath}`
+                      : `Inside Home (${listLabel})`
                     : `${folderCounts[folder?.id ?? ''] ?? 0} scan${
                         (folderCounts[folder?.id ?? ''] ?? 0) === 1 ? '' : 's'
                       } in ${listLabel}`}
@@ -403,6 +409,21 @@ export function FolderModal({
                 </Pressable>
               </View>
 
+              {onRequestMove && folder ? (
+                <Pressable
+                  onPress={() => {
+                    const target = folder;
+                    onClose();
+                    onRequestMove(target);
+                  }}
+                  disabled={submitting}
+                  style={styles.moveBtn}
+                >
+                  <MaterialIcons name="drive-file-move" size={16} color="#0F172A" />
+                  <Text style={styles.moveBtnText}>Move Folder</Text>
+                </Pressable>
+              ) : null}
+
               {onDelete ? (
                 <Pressable
                   onPress={() => void handleDelete()}
@@ -410,7 +431,7 @@ export function FolderModal({
                   style={styles.deleteBtn}
                 >
                   <MaterialIcons name="delete-outline" size={16} color="#DC2626" />
-                  <Text style={styles.deleteBtnText}>Delete Folder (keeps scans unfiled)</Text>
+                  <Text style={styles.deleteBtnText}>Delete Folder...</Text>
                 </Pressable>
               ) : null}
             </View>
@@ -676,6 +697,22 @@ const styles = StyleSheet.create({
   primaryActionText: {
     fontFamily: 'Inter_600SemiBold',
     fontSize: 13,
+  },
+  moveBtn: {
+    height: 38,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F1F5F9',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  moveBtnText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 12,
+    color: '#0F172A',
   },
   deleteBtn: {
     height: 38,

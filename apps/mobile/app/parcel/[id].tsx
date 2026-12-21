@@ -11,6 +11,7 @@ import {
   COURIERS,
   formatBytes,
   formatDateTime,
+  getFolderPathString,
   ParcelListType,
 } from '@scantrack/shared';
 import { useScannerStore } from '../../src/store/useScannerStore';
@@ -45,7 +46,7 @@ export default function ParcelDetailsScreen() {
   if (!parcel) {
     return (
       <SafeAreaView className="flex-1 bg-light-surface">
-        <ScreenHeader title="Scan Details" backLabel="Table" />
+        <ScreenHeader title="Scan Details" backLabel="Back" />
         <View className="flex-1 items-center justify-center px-6 gap-2">
           <MaterialIcons name="search-off" size={40} color="#94A3B8" />
           <Text className="font-medium text-base text-light-on-surface">Record not found</Text>
@@ -119,7 +120,9 @@ export default function ParcelDetailsScreen() {
   };
 
   const currentListType: ParcelListType = parcel.listType ?? 'normal';
-  const availableFolders = folders.filter((f) => f.listType === currentListType);
+  const currentFolderPath = parcel.folderId
+    ? getFolderPathString(folders, parcel.folderId)
+    : '';
 
   const handleAssignFolder = async (nextFolderId: string | null) => {
     if ((parcel.folderId ?? null) === nextFolderId) return;
@@ -139,7 +142,19 @@ export default function ParcelDetailsScreen() {
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-light-surface">
       <StatusBar style="dark" />
-      <ScreenHeader title="Scan Details" backLabel="Table" />
+      <ScreenHeader
+        title="Scan Details"
+        backLabel="Back"
+        rightSlot={
+          <Pressable
+            onPress={() => router.push({ pathname: '/organizer/[id]', params: { id: parcel.id } })}
+            className="flex-row items-center gap-1 px-3 py-1 rounded-full bg-light-primary"
+          >
+            <MaterialIcons name="edit" size={13} color="#FFFFFF" />
+            <Text className="font-medium text-xs text-light-on-primary">Edit</Text>
+          </Pressable>
+        }
+      />
 
       <ScrollView
         className="flex-1"
@@ -272,7 +287,7 @@ export default function ParcelDetailsScreen() {
                 Folder
               </Text>
               <Text className="font-medium text-sm text-light-on-surface" numberOfLines={1}>
-                {parcel.folderName ?? 'No folder'}
+                {currentFolderPath ? `Home / ${currentFolderPath}` : 'Unfiled'}
               </Text>
             </View>
           </View>
@@ -380,13 +395,20 @@ export default function ParcelDetailsScreen() {
         title="Organize to Folder"
         subtitle={parcel.trackingNumber}
         listType={currentListType}
-        folders={availableFolders}
+        folders={folders}
         selectedFolderId={parcel.folderId ?? null}
         folderCounts={folderCounts}
+        createParentId={parcel.folderId ?? null}
+        rootLabel="Unfiled (No Folder)"
+        rootSubtitle="Keep outside any folder"
         onClose={() => setFolderPopupOpen(false)}
         onSelect={handleAssignFolder}
-        onCreateFolder={async (name, anyCourier) => {
-          return createFolder(name, currentListType, { anyCourier, setActive: false });
+        onCreateFolder={async (name, anyCourier, parentId) => {
+          return createFolder(name, currentListType, {
+            parentId: parentId ?? null,
+            anyCourier,
+            setActive: false,
+          });
         }}
       />
     </SafeAreaView>

@@ -2,8 +2,21 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Cloud, Download, X } from 'lucide-react';
-import type { BatchRecord, FolderRecord, ParcelListType, ParcelRecord } from '@scantrack/shared';
-import { normalizeFolderName, normalizeSku } from '@scantrack/shared';
+import type {
+  BatchRecord,
+  CourierCode,
+  FolderRecord,
+  ParcelListType,
+  ParcelRecord,
+} from '@scantrack/shared';
+import {
+  canMoveFolder,
+  getDescendantFolderIds,
+  getFolderDepth,
+  MAX_FOLDER_DEPTH,
+  normalizeFolderName,
+  normalizeSku,
+} from '@scantrack/shared';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { DEMO_BATCHES, DEMO_PARCELS } from '@/lib/mockData';
 import { downloadParcelsCsv } from '@/lib/csvExport';
@@ -271,11 +284,18 @@ export default function PersonalDashboardPage() {
   }, [parcels, pushNotification]);
 
   const handleCreateFolder = useCallback(
-    (rawName: string, listType: ParcelListType): FolderRecord | null => {
+    (rawName: string, listType: ParcelListType, parentId: string | null = null): FolderRecord | null => {
       const name = normalizeFolderName(rawName);
       if (!name) return null;
+      if (parentId && getFolderDepth(customFolders, parentId) >= MAX_FOLDER_DEPTH) {
+        pushNotification('error', 'Max Depth Reached', `Maximum ${MAX_FOLDER_DEPTH} nested levels`);
+        return null;
+      }
       const existing = customFolders.find(
-        (f) => f.listType === listType && f.name.toLowerCase() === name.toLowerCase()
+        (f) =>
+          f.listType === listType &&
+          (f.parentId ?? null) === parentId &&
+          f.name.toLowerCase() === name.toLowerCase()
       );
       if (existing) {
         pushNotification('info', 'Folder Already Exists', existing.name);
@@ -284,15 +304,196 @@ export default function PersonalDashboardPage() {
       const created: FolderRecord = {
         id: `fld-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         name,
+        parentId,
         listType,
         anyCourier: true,
         createdAt: new Date().toISOString(),
       };
       persistFolders([created, ...customFolders]);
-      pushNotification('success', 'Folder Created', `${created.name} · ${listType === 'refund' ? 'Refund/Cancel' : 'Scans'}`);
+      if (isSupabaseConfigured && supabase) {
+        void supabase
+          .from('folders')
+          .insert({
+            id: created.id,
+            name: created.name,
+            parent_id: created.parentId ?? null,
+            list_type: created.listType,
+            any_courier: created.anyCourier,
+            created_at: created.createdAt,
+          })
+          .then(({ error }) => {
+            if (error && !error.message.toLowerCase().includes('folders')) {
+              pushNotification('error', 'Folder Sync Failed', error.message);
+            }
+          });
+      }
+      pushNotification(
+        'success',
+        parentId ? 'Subfolder Created' : 'Folder Created',
+        `${created.name} · ${listType === 'refund' ? 'Refund/Cancel' : 'Scans'}`
+      );
       return created;
     },
     [customFolders, persistFolders, pushNotification]
+  );
+
+  const handleRenameFolder = useCallback(
+    async (folderId: string, rawName: string) => {
+      const nextName = normalizeFolderName(rawName);
+      if (!nextName) return;
+      persistFolders(
+        customFolders.map((f) => (f.id === folderId ? { ...f, name: nextName } : f))
+      );
+      setParcels((prev) =>
+        prev.map((p) => (p.folderId === folderId ? { ...p, folderName: nextName } : p))
+      );
+      if (isSupabaseConfigured && supabase) {
+        await supabase.from('folders').update({ name: nextName }).eq('id', folderId);
+        await supabase.from('parcels').update({ folder_name: nextName }).eq('folder_id', folderId);
+      }
+      pushNotification('info', 'Folder Renamed', nextName);
+    },
+    [customFolders, persistFolders, pushNotification]
+  );
+
+  const handleMoveFolder = useCallback(
+    async (folderId: string, targetParentId: string | null) => {
+      const check = canMoveFolder(customFolders, folderId, targetParentId);
+      if (!check.allowed) {
+        pushNotification('error', 'Cannot Move Folder', check.reason);
+        return;
+      }
+      persistFolders(
+        customFolders.map((f) =>
+          f.id === folderId ? { ...f, parentId: targetParentId } : f
+        )
+      );
+      if (isSupabaseConfigured && supabase) {
+        await supabase.from('folders').update({ parent_id: targetParentId }).eq('id', folderId);
+      }
+      pushNotification('info', 'Folder Moved', 'Directory structure updated');
+    },
+    [customFolders, persistFolders, pushNotification]
+  );
+
+  const handleDeleteFolder = useCallback(
+    async (folderId: string, deleteContents: boolean) => {
+      const target = customFolders.find((f) => f.id === folderId);
+      if (!target) return;
+      const descendants = getDescendantFolderIds(customFolders, folderId);
+      const removedIds = new Set<string>([folderId, ...descendants]);
+      const removedArr = Array.from(removedIds);
+      const parentFolder = target.parentId
+        ? customFolders.find((f) => f.id === target.parentId) ?? null
+        : null;
+
+      persistFolders(customFolders.filter((f) => !removedIds.has(f.id)));
+      if (deleteContents) {
+        const affectedParcelIds = parcels
+          .filter((p) => p.folderId && removedIds.has(p.folderId))
+          .map((p) => p.id);
+        setParcels((prev) => prev.filter((p) => !p.folderId || !removedIds.has(p.folderId)));
+        if (isSupabaseConfigured && supabase && affectedParcelIds.length > 0) {
+          await supabase.from('parcels').delete().in('id', affectedParcelIds);
+        }
+      } else {
+        setParcels((prev) =>
+          prev.map((p) =>
+            p.folderId && removedIds.has(p.folderId)
+              ? {
+                  ...p,
+                  folderId: parentFolder?.id ?? null,
+                  folderName: parentFolder?.name ?? null,
+                }
+              : p
+          )
+        );
+        if (isSupabaseConfigured && supabase) {
+          await supabase
+            .from('parcels')
+            .update({
+              folder_id: parentFolder?.id ?? null,
+              folder_name: parentFolder?.name ?? null,
+            })
+            .in('folder_id', removedArr);
+        }
+      }
+      if (isSupabaseConfigured && supabase) {
+        await supabase.from('folders').delete().in('id', removedArr);
+      }
+      pushNotification(
+        'info',
+        deleteContents ? 'Folder & Records Deleted' : 'Folder Deleted',
+        target.name
+      );
+    },
+    [customFolders, parcels, persistFolders, pushNotification]
+  );
+
+  const handleEditParcel = useCallback(
+    async (
+      parcelId: string,
+      updates: {
+        trackingNumber: string;
+        sku: string | null;
+        courier: CourierCode;
+        folderId: string | null;
+        folderName: string | null;
+      }
+    ) => {
+      const nextSku = normalizeSku(updates.sku);
+      const nextTracking = updates.trackingNumber.trim();
+      setParcels((prev) =>
+        prev.map((p) =>
+          p.id === parcelId
+            ? {
+                ...p,
+                trackingNumber: nextTracking || p.trackingNumber,
+                sku: nextSku,
+                courier: updates.courier,
+                folderId: updates.folderId,
+                folderName: updates.folderName,
+              }
+            : p
+        )
+      );
+      if (isSupabaseConfigured && supabase) {
+        await supabase
+          .from('parcels')
+          .update({
+            tracking_number: nextTracking,
+            sku: nextSku,
+            courier: updates.courier,
+            folder_id: updates.folderId,
+            folder_name: updates.folderName,
+          })
+          .eq('id', parcelId);
+      }
+      pushNotification('success', 'Record Updated', nextTracking);
+    },
+    [pushNotification]
+  );
+
+  const handleAssignFoldersBulk = useCallback(
+    async (parcelIds: string[], folderId: string | null, folderName: string | null) => {
+      if (parcelIds.length === 0) return;
+      const idSet = new Set(parcelIds);
+      setParcels((prev) =>
+        prev.map((p) => (idSet.has(p.id) ? { ...p, folderId, folderName } : p))
+      );
+      if (isSupabaseConfigured && supabase) {
+        await supabase
+          .from('parcels')
+          .update({ folder_id: folderId, folder_name: folderName })
+          .in('id', parcelIds);
+      }
+      pushNotification(
+        'info',
+        folderName ? `Moved ${parcelIds.length} item${parcelIds.length === 1 ? '' : 's'} to ${folderName}` : `Unfiled ${parcelIds.length} item${parcelIds.length === 1 ? '' : 's'}`,
+        'Folder updated'
+      );
+    },
+    [pushNotification]
   );
 
   const handleUpdateSku = useCallback(
@@ -432,8 +633,12 @@ export default function PersonalDashboardPage() {
             folders={customFolders}
             onViewImage={(p) => setViewerParcel(p)}
             onCreateFolder={handleCreateFolder}
-            onUpdateSku={handleUpdateSku}
+            onRenameFolder={handleRenameFolder}
+            onMoveFolder={handleMoveFolder}
+            onDeleteFolder={handleDeleteFolder}
+            onEditParcel={handleEditParcel}
             onAssignFolder={handleAssignFolder}
+            onAssignFoldersBulk={handleAssignFoldersBulk}
             onDeleteParcels={handleDeleteParcels}
           />
         ) : (

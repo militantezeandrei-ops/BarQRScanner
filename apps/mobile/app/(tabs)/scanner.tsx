@@ -27,6 +27,7 @@ import {
   evaluateCodeInReticle,
   evaluateScanConsensus,
   FrameDimensions,
+  getFolderPathString,
   isFallbackSymbologyAllowed,
   ParcelListType,
   RectBox,
@@ -155,6 +156,9 @@ export default function LiveScannerScreen() {
     activeListType === 'refund' ? activeRefundFolderId : activeNormalFolderId;
   const activeFolder = listFolders.find((f) => f.id === activeFolderId) ?? null;
   const activeFolderCount = activeFolder ? folderCounts[activeFolder.id] ?? 0 : 0;
+  const activeFolderPath = activeFolder
+    ? getFolderPathString(listFolders, activeFolder.id)
+    : '';
   const isAnyCourierFolder = Boolean(activeFolder?.anyCourier);
 
   const togglePause = useScannerStore((s) => s.togglePause);
@@ -1400,22 +1404,28 @@ export default function LiveScannerScreen() {
         visible={folderModalOpen}
         title="Destination Folder"
         subtitle={
-          isRefundMode
+          activeFolderPath
+            ? `Home / ${activeFolderPath}`
+            : isRefundMode
             ? 'Save Refund/Cancel scans into a folder'
             : 'Save scanned waybills into a folder'
         }
         listType={activeListType}
-        folders={listFolders}
+        folders={folders}
         selectedFolderId={activeFolderId}
         folderCounts={folderCounts}
+        createParentId={activeFolderId ?? null}
+        rootLabel="Unfiled (Default)"
+        rootSubtitle="Uses courier wheel lock"
         showAnyCourierToggle={true}
         onClose={() => setFolderModalOpen(false)}
         onSelect={(folderId) => {
           setActiveFolder(activeListType, folderId);
           resetScannerRuntimeGuards();
         }}
-        onCreateFolder={async (name, anyCourier) => {
+        onCreateFolder={async (name, anyCourier, parentId) => {
           const created = await createFolder(name, activeListType, {
+            parentId: parentId ?? null,
             anyCourier,
             setActive: true,
           });

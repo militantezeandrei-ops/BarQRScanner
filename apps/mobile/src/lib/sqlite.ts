@@ -77,12 +77,14 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
       CREATE TABLE IF NOT EXISTS folders (
         id TEXT PRIMARY KEY NOT NULL,
         name TEXT NOT NULL,
+        parent_id TEXT,
         list_type TEXT NOT NULL DEFAULT 'normal',
         any_courier INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL
       );
 
       CREATE INDEX IF NOT EXISTS idx_folders_list_type ON folders(list_type, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_id);
 
       CREATE TABLE IF NOT EXISTS parcels (
         id TEXT PRIMARY KEY NOT NULL,
@@ -182,6 +184,17 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
       await db.execAsync('PRAGMA user_version = 5;');
     }
 
+    if (userVersion < 6) {
+      const fCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(folders);');
+      if (!fCols.some((c) => c.name === 'parent_id')) {
+        await db.execAsync('ALTER TABLE folders ADD COLUMN parent_id TEXT;');
+      }
+      await db.execAsync(`
+        CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_id);
+        PRAGMA user_version = 6;
+      `);
+    }
+
     dbInstance = db;
     return db;
   })();
@@ -216,6 +229,7 @@ function mapFolderRow(row: Record<string, unknown>): FolderRecord {
   return {
     id: String(row.id),
     name: String(row.name),
+    parentId: row.parent_id ? String(row.parent_id) : null,
     listType: row.list_type === 'refund' ? 'refund' : 'normal',
     anyCourier: Number(row.any_courier ?? 1) !== 0,
     createdAt: String(row.created_at),
@@ -349,16 +363,28 @@ export async function listFolders(): Promise<FolderRecord[]> {
 export async function insertFolder(folder: FolderRecord): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
-    `INSERT INTO folders (id, name, list_type, any_courier, created_at)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO folders (id, name, parent_id, list_type, any_courier, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
     [
       folder.id,
       folder.name,
+      folder.parentId ?? null,
       folder.listType,
       folder.anyCourier ? 1 : 0,
       folder.createdAt,
     ]
   );
+}
+
+export async function moveFolderById(
+  id: string,
+  targetParentId: string | null
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(`UPDATE folders SET parent_id = ? WHERE id = ?`, [
+    targetParentId,
+    id,
+  ]);
 }
 
 export async function renameFolderById(id: string, name: string): Promise<void> {
@@ -380,15 +406,57 @@ export async function updateFolderAnyCourierById(
   ]);
 }
 
-export async function deleteFolderById(id: string): Promise<void> {
+export async function deleteFoldersSubtree(
+  ids: string[],
+  options?: {
+    reassignToFolderId?: string | null;
+    reassignToFolderName?: string | null;
+    deleteContents?: boolean;
+  }
+): Promise<void> {
+  if (ids.length === 0) return;
   const db = await getDatabase();
+  const placeholders = ids.map(() => '?').join(', ');
   await runSerializedTransaction(db, async () => {
-    await db.runAsync(
-      `UPDATE parcels SET folder_id = NULL, folder_name = NULL WHERE folder_id = ?`,
-      [id]
-    );
-    await db.runAsync(`DELETE FROM folders WHERE id = ?`, [id]);
+    if (options?.deleteContents) {
+      const rows = await db.getAllAsync<Record<string, unknown>>(
+        `SELECT id, status, batch_id, local_image_uri, remote_image_path FROM parcels WHERE folder_id IN (${placeholders})`,
+        ids
+      );
+      for (const row of rows) {
+        const pid = String(row.id);
+        await db.runAsync(`DELETE FROM sync_queue WHERE parcel_id = ?`, [pid]);
+        const batchId = String(row.batch_id);
+        if (row.status === 'duplicate') {
+          await db.runAsync(
+            `UPDATE batches SET duplicate_count = MAX(0, duplicate_count - 1) WHERE id = ?`,
+            [batchId]
+          );
+        } else {
+          const hasImage = row.local_image_uri || row.remote_image_path ? 1 : 0;
+          await db.runAsync(
+            `UPDATE batches SET parcel_count = MAX(0, parcel_count - 1), image_count = MAX(0, image_count - ?) WHERE id = ?`,
+            [hasImage, batchId]
+          );
+        }
+      }
+      await db.runAsync(`DELETE FROM parcels WHERE folder_id IN (${placeholders})`, ids);
+    } else {
+      await db.runAsync(
+        `UPDATE parcels SET folder_id = ?, folder_name = ?, sync_status = 'pending' WHERE folder_id IN (${placeholders})`,
+        [
+          options?.reassignToFolderId ?? null,
+          options?.reassignToFolderName ?? null,
+          ...ids,
+        ]
+      );
+    }
+    await db.runAsync(`DELETE FROM folders WHERE id IN (${placeholders})`, ids);
   });
+}
+
+export async function deleteFolderById(id: string): Promise<void> {
+  await deleteFoldersSubtree([id]);
 }
 
 export async function updateParcelFolder(
@@ -396,11 +464,42 @@ export async function updateParcelFolder(
   folderId: string | null,
   folderName: string | null
 ): Promise<void> {
+  await assignParcelsFolderBulk([id], folderId, folderName);
+}
+
+export async function assignParcelsFolderBulk(
+  ids: string[],
+  folderId: string | null,
+  folderName: string | null
+): Promise<void> {
+  if (ids.length === 0) return;
   const db = await getDatabase();
-  await db.runAsync(
-    `UPDATE parcels SET folder_id = ?, folder_name = ?, sync_status = 'pending' WHERE id = ?`,
-    [folderId, folderName, id]
+  const placeholders = ids.map(() => '?').join(', ');
+  await runSerializedTransaction(db, async () => {
+    await db.runAsync(
+      `UPDATE parcels SET folder_id = ?, folder_name = ?, sync_status = 'pending' WHERE id IN (${placeholders})`,
+      [folderId, folderName, ...ids]
+    );
+  });
+}
+
+export async function listParcelsByFolder(
+  listType: ParcelListType,
+  folderId: string | null
+): Promise<ParcelRecord[]> {
+  const db = await getDatabase();
+  if (folderId) {
+    const rows = await db.getAllAsync<Record<string, unknown>>(
+      `SELECT * FROM parcels WHERE list_type = ? AND folder_id = ? ORDER BY scanned_at DESC`,
+      [listType, folderId]
+    );
+    return rows.map(mapParcelRow);
+  }
+  const rows = await db.getAllAsync<Record<string, unknown>>(
+    `SELECT * FROM parcels WHERE list_type = ? AND folder_id IS NULL ORDER BY scanned_at DESC`,
+    [listType]
   );
+  return rows.map(mapParcelRow);
 }
 
 // --- Parcel Queries ---

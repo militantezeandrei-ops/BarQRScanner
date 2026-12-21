@@ -4,11 +4,15 @@ import {
   BarcodeFormat,
   BatchRecord,
   buildOrganizedImagePath,
+  canMoveFolder,
   CourierCode,
   COURIERS,
   FolderRecord,
   formatDateFolder,
   formatTimeHms,
+  getDescendantFolderIds,
+  getFolderDepth,
+  MAX_FOLDER_DEPTH,
   normalizeFolderName,
   normalizeSku,
   ParcelListType,
@@ -18,10 +22,11 @@ import {
   validateScanForSelectedCourier,
 } from '@scantrack/shared';
 import {
+  assignParcelsFolderBulk as assignParcelsFolderBulkDb,
   clearAllLocalData,
   closeBatchById,
   createBatch,
-  deleteFolderById,
+  deleteFoldersSubtree,
   deleteParcelById,
   deleteParcelsByIds,
   enqueueSyncItem,
@@ -33,6 +38,8 @@ import {
   listBatches,
   listFolders,
   listParcels,
+  listParcelsByFolder,
+  moveFolderById,
   renameFolderById,
   updateFolderAnyCourierById,
   updateParcelFolder,
@@ -178,12 +185,16 @@ function findEarliestVerifiedForTracking(
 
 interface ScannerState {
   parcels: ParcelRecord[];
+  folderParcels: ParcelRecord[];
+  loadedFolderKey: string | null;
   batches: BatchRecord[];
   activeBatch: BatchRecord | null;
   folders: FolderRecord[];
   activeNormalFolderId: string | null;
   activeRefundFolderId: string | null;
   folderCounts: Record<string, number>;
+  unfiledNormalCount: number;
+  unfiledRefundCount: number;
   totalCount: number;
   normalCount: number;
   refundCount: number;
@@ -207,12 +218,15 @@ interface ScannerState {
   createFolder: (
     name: string,
     listType: ParcelListType,
-    options?: { anyCourier?: boolean; setActive?: boolean }
+    options?: { parentId?: string | null; anyCourier?: boolean; setActive?: boolean }
   ) => Promise<FolderRecord>;
   renameFolder: (id: string, nextName: string) => Promise<void>;
+  moveFolder: (id: string, targetParentId: string | null) => Promise<void>;
   toggleFolderAnyCourier: (id: string) => Promise<void>;
-  deleteFolder: (id: string) => Promise<void>;
+  deleteFolder: (id: string, options?: { deleteContents?: boolean }) => Promise<void>;
   assignParcelFolder: (parcelId: string, folderId: string | null) => Promise<void>;
+  assignParcelsFolderBulk: (parcelIds: string[], folderId: string | null) => Promise<void>;
+  loadFolderParcels: (listType: ParcelListType, folderId: string | null) => Promise<void>;
   updateParcelSku: (parcelId: string, rawSku: string | null) => Promise<void>;
   hydrate: () => Promise<void>;
   refreshData: () => Promise<void>;
@@ -293,6 +307,25 @@ function triggerBackgroundSync(): void {
   }
 }
 
+function computeUnfiledCounts(parcels: ParcelRecord[]): {
+  unfiledNormalCount: number;
+  unfiledRefundCount: number;
+} {
+  let unfiledNormalCount = 0;
+  let unfiledRefundCount = 0;
+  for (const p of parcels) {
+    if (!p.folderId) {
+      if ((p.listType ?? 'normal') === 'refund') unfiledRefundCount += 1;
+      else unfiledNormalCount += 1;
+    }
+  }
+  return { unfiledNormalCount, unfiledRefundCount };
+}
+
+function parseFolderKey(listType: ParcelListType, folderId: string | null): string {
+  return `${listType}::${folderId ?? '__unfiled__'}`;
+}
+
 export const useScannerStore = create<ScannerState>((set, get) => {
   const ensureActiveBatch = async (nowIso: string): Promise<BatchRecord> => {
     const today = formatDateFolder(nowIso);
@@ -352,12 +385,16 @@ export const useScannerStore = create<ScannerState>((set, get) => {
 
   return {
     parcels: [],
+    folderParcels: [],
+    loadedFolderKey: null,
     batches: [],
     activeBatch: null,
     folders: [],
     activeNormalFolderId: null,
     activeRefundFolderId: null,
     folderCounts: {},
+    unfiledNormalCount: 0,
+    unfiledRefundCount: 0,
     totalCount: 0,
     normalCount: 0,
     refundCount: 0,
@@ -407,10 +444,20 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       if (!normalized) {
         throw new Error('Enter a folder name.');
       }
+      const parentId = options?.parentId ?? null;
+      if (parentId) {
+        const parentDepth = getFolderDepth(get().folders, parentId);
+        if (parentDepth >= MAX_FOLDER_DEPTH) {
+          throw new Error(`Maximum folder depth (${MAX_FOLDER_DEPTH}) reached.`);
+        }
+      }
       const existing = get().folders.find(
-        (f) => f.listType === listType && f.name.toLowerCase() === normalized.toLowerCase()
+        (f) =>
+          f.listType === listType &&
+          (f.parentId ?? null) === parentId &&
+          f.name.toLowerCase() === normalized.toLowerCase()
       );
-      const shouldSetActive = options?.setActive !== false;
+      const shouldSetActive = options?.setActive ?? false;
       if (existing) {
         if (shouldSetActive) {
           get().setActiveFolder(listType, existing.id);
@@ -421,6 +468,7 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       const folder: FolderRecord = {
         id: `fld-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         name: normalized,
+        parentId,
         listType,
         anyCourier: options?.anyCourier ?? true,
         createdAt: new Date().toISOString(),
@@ -444,11 +492,37 @@ export const useScannerStore = create<ScannerState>((set, get) => {
 
       useNotificationStore.getState().notify({
         type: 'success',
-        title: `Folder Created`,
+        title: parentId ? 'Subfolder Created' : 'Folder Created',
         subtitle: `${folder.name}${listType === 'refund' ? ' · Refund/Cancel' : ' · Scans'}`,
         badge: 'DIR',
       });
       return folder;
+    },
+
+    moveFolder: async (id, targetParentId) => {
+      const check = canMoveFolder(get().folders, id, targetParentId);
+      if (!check.allowed) {
+        throw new Error(check.reason ?? 'Cannot move folder there.');
+      }
+      const normalizedTarget = targetParentId ?? null;
+      const target = get().folders.find((f) => f.id === id);
+      if (!target || (target.parentId ?? null) === normalizedTarget) return;
+
+      await moveFolderById(id, normalizedTarget);
+      set((s) => ({
+        folders: s.folders.map((f) =>
+          f.id === id ? { ...f, parentId: normalizedTarget } : f
+        ),
+      }));
+      const destName = normalizedTarget
+        ? get().folders.find((f) => f.id === normalizedTarget)?.name ?? 'Folder'
+        : 'Home';
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: 'Folder Moved',
+        subtitle: `${target.name} → ${destName}`,
+        badge: 'DIR',
+      });
     },
 
     renameFolder: async (id, nextName) => {
@@ -502,25 +576,105 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       });
     },
 
-    deleteFolder: async (id) => {
-      const target = get().folders.find((f) => f.id === id);
-      if (!target) return;
-      await deleteFolderById(id);
-
+    deleteFolder: async (id, options) => {
       const {
         folders,
         parcels,
-        folderCounts,
         activeNormalFolderId,
         activeRefundFolderId,
       } = get();
-      const nextCounts = { ...folderCounts };
-      delete nextCounts[id];
-      const nextNormal = activeNormalFolderId === id ? null : activeNormalFolderId;
-      const nextRefund = activeRefundFolderId === id ? null : activeRefundFolderId;
+      const target = folders.find((f) => f.id === id);
+      if (!target) return;
+
+      const deleteContents = Boolean(options?.deleteContents);
+      const descendants = getDescendantFolderIds(folders, id);
+      const removedFolderIds = new Set<string>([id, ...descendants]);
+      const removedList = Array.from(removedFolderIds);
+
+      const parentFolder = target.parentId
+        ? folders.find((f) => f.id === target.parentId) ?? null
+        : null;
+      const reassignToFolderId = deleteContents ? null : parentFolder?.id ?? null;
+      const reassignToFolderName = deleteContents ? null : parentFolder?.name ?? null;
+
+      if (deleteContents) {
+        const affected = parcels.filter((p) => p.folderId && removedFolderIds.has(p.folderId));
+        await Promise.all(affected.map((p) => deleteLocalParcelPhoto(p.localImageUri)));
+        await deleteFoldersSubtree(removedList, { deleteContents: true });
+
+        const nowIso = new Date().toISOString();
+        let enqueued = false;
+        for (const p of affected) {
+          if (p.syncStatus === 'synced') {
+            enqueued = true;
+            await enqueueSyncItem({
+              id: `sq-del-${p.id}`,
+              parcelId: p.id,
+              trackingNumber: p.trackingNumber,
+              operation: 'delete_parcel',
+              payloadJson: JSON.stringify({ parcelId: p.id }),
+              status: 'queued',
+              retryCount: 0,
+              lastError: null,
+              sizeBytes: 0,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            });
+          }
+        }
+        const nextParcels = parcels.filter(
+          (p) => !p.folderId || !removedFolderIds.has(p.folderId)
+        );
+        const counts = rebuildIndexes(nextParcels);
+        const unfiled = computeUnfiledCounts(nextParcels);
+        const nextNormal =
+          activeNormalFolderId && removedFolderIds.has(activeNormalFolderId)
+            ? parentFolder?.listType === 'normal'
+              ? parentFolder.id
+              : null
+            : activeNormalFolderId;
+        const nextRefund =
+          activeRefundFolderId && removedFolderIds.has(activeRefundFolderId)
+            ? parentFolder?.listType === 'refund'
+              ? parentFolder.id
+              : null
+            : activeRefundFolderId;
+        set({
+          folders: folders.filter((f) => !removedFolderIds.has(f.id)),
+          parcels: nextParcels,
+          folderParcels: [],
+          loadedFolderKey: null,
+          activeNormalFolderId: nextNormal,
+          activeRefundFolderId: nextRefund,
+          ...counts,
+          ...unfiled,
+        });
+        persistActiveFolders(nextNormal, nextRefund);
+        await useSyncStore.getState().refreshQueueStats();
+        if (enqueued) triggerBackgroundSync();
+        useNotificationStore.getState().notify({
+          type: 'info',
+          title: 'Folder & Contents Deleted',
+          subtitle: target.name,
+          badge: 'DIR',
+        });
+        return;
+      }
+
+      await deleteFoldersSubtree(removedList, {
+        reassignToFolderId,
+        reassignToFolderName,
+        deleteContents: false,
+      });
+
       const nextParcels = parcels.map((p) => {
-        if (p.folderId !== id) return p;
-        const updated = { ...p, folderId: null, folderName: null };
+        if (!p.folderId || !removedFolderIds.has(p.folderId)) return p;
+        const updated: ParcelRecord = {
+          ...p,
+          folderId: reassignToFolderId,
+          folderName: reassignToFolderName,
+          syncStatus: 'pending',
+        };
         parcelByIdIndex.set(updated.id, updated);
         const trackingKey = updated.trackingNumber.trim();
         if (trackingIndex.get(trackingKey)?.id === updated.id) {
@@ -528,89 +682,137 @@ export const useScannerStore = create<ScannerState>((set, get) => {
         }
         return updated;
       });
+      const counts = rebuildIndexes(nextParcels);
+      const unfiled = computeUnfiledCounts(nextParcels);
+      const nextNormal =
+        activeNormalFolderId && removedFolderIds.has(activeNormalFolderId)
+          ? parentFolder?.listType === 'normal'
+            ? parentFolder.id
+            : null
+          : activeNormalFolderId;
+      const nextRefund =
+        activeRefundFolderId && removedFolderIds.has(activeRefundFolderId)
+          ? parentFolder?.listType === 'refund'
+            ? parentFolder.id
+            : null
+          : activeRefundFolderId;
       set({
-        folders: folders.filter((f) => f.id !== id),
+        folders: folders.filter((f) => !removedFolderIds.has(f.id)),
         parcels: nextParcels,
-        folderCounts: nextCounts,
+        folderParcels: [],
+        loadedFolderKey: null,
         activeNormalFolderId: nextNormal,
         activeRefundFolderId: nextRefund,
+        ...counts,
+        ...unfiled,
       });
       persistActiveFolders(nextNormal, nextRefund);
       useNotificationStore.getState().notify({
         type: 'info',
         title: 'Folder Deleted',
-        subtitle: `${target.name} · Scans kept unfiled`,
+        subtitle: reassignToFolderName
+          ? `${target.name} · Records moved to ${reassignToFolderName}`
+          : `${target.name} · Records moved to Unfiled`,
         badge: 'DIR',
       });
     },
 
     assignParcelFolder: async (parcelId, folderId) => {
-      const parcel = parcelByIdIndex.get(parcelId) ?? get().parcels.find((p) => p.id === parcelId);
-      if (!parcel) return;
-      const targetList = parcel.listType ?? 'normal';
+      await get().assignParcelsFolderBulk([parcelId], folderId);
+    },
+
+    assignParcelsFolderBulk: async (parcelIds, folderId) => {
+      const uniqueIds = Array.from(new Set(parcelIds));
+      if (uniqueIds.length === 0) return;
+
+      const targets = uniqueIds
+        .map((id) => parcelByIdIndex.get(id) ?? get().parcels.find((p) => p.id === id))
+        .filter((p): p is ParcelRecord => Boolean(p));
+      if (targets.length === 0) return;
+
       const targetFolder = folderId
-        ? get().folders.find((f) => f.id === folderId && f.listType === targetList) ?? null
+        ? get().folders.find((f) => f.id === folderId) ?? null
         : null;
       const nextFolderId = targetFolder?.id ?? null;
       const nextFolderName = targetFolder?.name ?? null;
-      const prevFolderId = parcel.folderId ?? null;
-      if (prevFolderId === nextFolderId) return;
 
-      await updateParcelFolder(parcelId, nextFolderId, nextFolderName);
+      const moving = targets.filter((p) => (p.folderId ?? null) !== nextFolderId);
+      if (moving.length === 0) return;
+
+      const movingIds = moving.map((p) => p.id);
+      const movingSet = new Set(movingIds);
+      await assignParcelsFolderBulkDb(movingIds, nextFolderId, nextFolderName);
+
       const nowIso = new Date().toISOString();
-      await enqueueSyncItem({
-        id: `sq-${parcelId}`,
-        parcelId,
-        trackingNumber: parcel.trackingNumber,
-        operation: 'upsert_parcel',
-        payloadJson: JSON.stringify({
-          parcelId,
-          trackingNumber: parcel.trackingNumber,
-          folderId: nextFolderId,
-          folderName: nextFolderName,
-        }),
-        status: 'queued',
-        retryCount: 0,
-        lastError: null,
-        sizeBytes: 256,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
-
-      const updated: ParcelRecord = {
-        ...parcel,
-        folderId: nextFolderId,
-        folderName: nextFolderName,
-        syncStatus: 'pending',
-      };
-      parcelByIdIndex.set(parcelId, updated);
-      const trackingKey = updated.trackingNumber.trim();
-      if (trackingIndex.get(trackingKey)?.id === parcelId) {
-        trackingIndex.set(trackingKey, updated);
+      for (const p of moving) {
+        await enqueueSyncItem({
+          id: `sq-${p.id}`,
+          parcelId: p.id,
+          trackingNumber: p.trackingNumber,
+          operation: 'upsert_parcel',
+          payloadJson: JSON.stringify({
+            parcelId: p.id,
+            trackingNumber: p.trackingNumber,
+            folderId: nextFolderId,
+            folderName: nextFolderName,
+          }),
+          status: 'queued',
+          retryCount: 0,
+          lastError: null,
+          sizeBytes: 256,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
       }
 
-      set((s) => {
-        const nextCounts = { ...s.folderCounts };
-        if (prevFolderId) {
-          nextCounts[prevFolderId] = Math.max(0, (nextCounts[prevFolderId] ?? 0) - 1);
-        }
-        if (nextFolderId) {
-          nextCounts[nextFolderId] = (nextCounts[nextFolderId] ?? 0) + 1;
-        }
-        return {
-          parcels: s.parcels.map((p) => (p.id === parcelId ? updated : p)),
-          folderCounts: nextCounts,
+      const nextParcels = get().parcels.map((p) => {
+        if (!movingSet.has(p.id)) return p;
+        const updated: ParcelRecord = {
+          ...p,
+          folderId: nextFolderId,
+          folderName: nextFolderName,
+          syncStatus: 'pending',
         };
+        parcelByIdIndex.set(updated.id, updated);
+        const trackingKey = updated.trackingNumber.trim();
+        if (trackingIndex.get(trackingKey)?.id === updated.id) {
+          trackingIndex.set(trackingKey, updated);
+        }
+        return updated;
       });
-      useSyncStore.getState().recordEnqueuedItem(256);
+      const counts = rebuildIndexes(nextParcels);
+      const unfiled = computeUnfiledCounts(nextParcels);
+
+      const loadedKey = get().loadedFolderKey;
+      const nextFolderParcels = loadedKey
+        ? nextParcels.filter(
+            (p) => parseFolderKey(p.listType ?? 'normal', p.folderId ?? null) === loadedKey
+          )
+        : [];
+
+      set({
+        parcels: nextParcels,
+        folderParcels: nextFolderParcels,
+        ...counts,
+        ...unfiled,
+      });
+      await useSyncStore.getState().refreshQueueStats();
       triggerBackgroundSync();
 
       useNotificationStore.getState().notify({
         type: 'info',
-        title: nextFolderName ? `Moved to ${nextFolderName}` : 'Removed from Folder',
-        subtitle: parcel.trackingNumber,
+        title: nextFolderName
+          ? `Moved ${moving.length} item${moving.length === 1 ? '' : 's'} to ${nextFolderName}`
+          : `Unfiled ${moving.length} item${moving.length === 1 ? '' : 's'}`,
+        subtitle: moving.length === 1 ? moving[0].trackingNumber : 'Folder updated',
         badge: 'DIR',
       });
+    },
+
+    loadFolderParcels: async (listType, folderId) => {
+      const key = parseFolderKey(listType, folderId);
+      const rows = await listParcelsByFolder(listType, folderId);
+      set({ folderParcels: rows, loadedFolderKey: key });
     },
 
     updateParcelSku: async (parcelId, rawSku) => {
@@ -652,6 +854,7 @@ export const useScannerStore = create<ScannerState>((set, get) => {
 
       set((s) => ({
         parcels: s.parcels.map((p) => (p.id === parcelId ? updated : p)),
+        folderParcels: s.folderParcels.map((p) => (p.id === parcelId ? updated : p)),
         lastFeedback:
           s.lastFeedback && s.lastFeedback.parcel.id === parcelId
             ? { ...s.lastFeedback, parcel: updated }
@@ -727,7 +930,8 @@ export const useScannerStore = create<ScannerState>((set, get) => {
         listFolders(),
       ]);
       const counts = rebuildIndexes(parcels);
-      const { activeNormalFolderId, activeRefundFolderId } = get();
+      const unfiled = computeUnfiledCounts(parcels);
+      const { activeNormalFolderId, activeRefundFolderId, loadedFolderKey } = get();
       const nextNormal =
         activeNormalFolderId &&
         folders.some((f) => f.id === activeNormalFolderId && f.listType === 'normal')
@@ -741,14 +945,21 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       if (nextNormal !== activeNormalFolderId || nextRefund !== activeRefundFolderId) {
         persistActiveFolders(nextNormal, nextRefund);
       }
+      const nextFolderParcels = loadedFolderKey
+        ? parcels.filter(
+            (p) => parseFolderKey(p.listType ?? 'normal', p.folderId ?? null) === loadedFolderKey
+          )
+        : [];
       set({
         parcels,
+        folderParcels: nextFolderParcels,
         batches,
         activeBatch,
         folders,
         activeNormalFolderId: nextNormal,
         activeRefundFolderId: nextRefund,
         ...counts,
+        ...unfiled,
       });
     },
 
@@ -950,7 +1161,15 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       const isRefund = activeListType === 'refund';
       set((s) => ({
         parcels: [newParcel, ...s.parcels],
+        folderParcels:
+          s.loadedFolderKey === parseFolderKey(activeListType, activeFolder?.id ?? null)
+            ? [newParcel, ...s.folderParcels]
+            : s.folderParcels,
         totalCount: s.totalCount + 1,
+        unfiledNormalCount:
+          !activeFolder && !isRefund ? s.unfiledNormalCount + 1 : s.unfiledNormalCount,
+        unfiledRefundCount:
+          !activeFolder && isRefund ? s.unfiledRefundCount + 1 : s.unfiledRefundCount,
         normalCount: s.normalCount + (isRefund ? 0 : 1),
         refundCount: s.refundCount + (isRefund ? 1 : 0),
         verifiedNormalCount: s.verifiedNormalCount + (isRefund ? 0 : 1),
@@ -1052,6 +1271,7 @@ export const useScannerStore = create<ScannerState>((set, get) => {
             : currentFeedback;
         return {
           parcels: s.parcels.map((p) => (p.id === parcelId ? updated : p)),
+          folderParcels: s.folderParcels.map((p) => (p.id === parcelId ? updated : p)),
           lastFeedback: nextFeedback,
         };
       });
@@ -1109,43 +1329,55 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       const movingToRefund = listType === 'refund';
       const isVerified = parcel.status === 'verified';
       const prevFolderId = parcel.folderId ?? null;
-      set((s) => ({
-        parcels: s.parcels.map((p) => (p.id === id ? updated : p)),
-        folderCounts: prevFolderId
-          ? {
-              ...s.folderCounts,
-              [prevFolderId]: Math.max(0, (s.folderCounts[prevFolderId] ?? 0) - 1),
-            }
-          : s.folderCounts,
-        normalCount: Math.max(0, s.normalCount + (movingToRefund ? -1 : 1)),
-        refundCount: Math.max(0, s.refundCount + (movingToRefund ? 1 : -1)),
-        verifiedNormalCount: Math.max(
-          0,
-          s.verifiedNormalCount + (isVerified ? (movingToRefund ? -1 : 1) : 0)
-        ),
-        verifiedRefundCount: Math.max(
-          0,
-          s.verifiedRefundCount + (isVerified ? (movingToRefund ? 1 : -1) : 0)
-        ),
-        normalCourierCounts: isVerified
-          ? {
-              ...s.normalCourierCounts,
-              [parcel.courier]: Math.max(
-                0,
-                (s.normalCourierCounts[parcel.courier] ?? 0) + (movingToRefund ? -1 : 1)
-              ),
-            }
-          : s.normalCourierCounts,
-        refundCourierCounts: isVerified
-          ? {
-              ...s.refundCourierCounts,
-              [parcel.courier]: Math.max(
-                0,
-                (s.refundCourierCounts[parcel.courier] ?? 0) + (movingToRefund ? 1 : -1)
-              ),
-            }
-          : s.refundCourierCounts,
-      }));
+      set((s) => {
+        const nextParcels = s.parcels.map((p) => (p.id === id ? updated : p));
+        const unfiled = computeUnfiledCounts(nextParcels);
+        return {
+          parcels: nextParcels,
+          folderParcels: s.loadedFolderKey
+            ? nextParcels.filter(
+                (p) =>
+                  parseFolderKey(p.listType ?? 'normal', p.folderId ?? null) ===
+                  s.loadedFolderKey
+              )
+            : [],
+          ...unfiled,
+          folderCounts: prevFolderId
+            ? {
+                ...s.folderCounts,
+                [prevFolderId]: Math.max(0, (s.folderCounts[prevFolderId] ?? 0) - 1),
+              }
+            : s.folderCounts,
+          normalCount: Math.max(0, s.normalCount + (movingToRefund ? -1 : 1)),
+          refundCount: Math.max(0, s.refundCount + (movingToRefund ? 1 : -1)),
+          verifiedNormalCount: Math.max(
+            0,
+            s.verifiedNormalCount + (isVerified ? (movingToRefund ? -1 : 1) : 0)
+          ),
+          verifiedRefundCount: Math.max(
+            0,
+            s.verifiedRefundCount + (isVerified ? (movingToRefund ? 1 : -1) : 0)
+          ),
+          normalCourierCounts: isVerified
+            ? {
+                ...s.normalCourierCounts,
+                [parcel.courier]: Math.max(
+                  0,
+                  (s.normalCourierCounts[parcel.courier] ?? 0) + (movingToRefund ? -1 : 1)
+                ),
+              }
+            : s.normalCourierCounts,
+          refundCourierCounts: isVerified
+            ? {
+                ...s.refundCourierCounts,
+                [parcel.courier]: Math.max(
+                  0,
+                  (s.refundCourierCounts[parcel.courier] ?? 0) + (movingToRefund ? 1 : -1)
+                ),
+              }
+            : s.refundCourierCounts,
+        };
+      });
       useSyncStore.getState().recordEnqueuedItem(256);
       triggerBackgroundSync();
 
@@ -1165,12 +1397,16 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       persistActiveFolders(null, null);
       set({
         parcels: [],
+        folderParcels: [],
+        loadedFolderKey: null,
         batches: [],
         activeBatch: null,
         folders: [],
         activeNormalFolderId: null,
         activeRefundFolderId: null,
         folderCounts: {},
+        unfiledNormalCount: 0,
+        unfiledRefundCount: 0,
         totalCount: 0,
         normalCount: 0,
         refundCount: 0,
@@ -1292,6 +1528,8 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       const isDuplicate = target?.status === 'duplicate';
       set((s) => ({
         parcels: nextParcels,
+        folderParcels: s.folderParcels.filter((p) => p.id !== id),
+        ...computeUnfiledCounts(nextParcels),
         totalCount: target ? Math.max(0, s.totalCount - 1) : s.totalCount,
         normalCount: target && !isRefund ? Math.max(0, s.normalCount - 1) : s.normalCount,
         refundCount: target && isRefund ? Math.max(0, s.refundCount - 1) : s.refundCount,
@@ -1407,6 +1645,7 @@ export const useScannerStore = create<ScannerState>((set, get) => {
 
       const nextParcels = get().parcels.filter((p) => !idSet.has(p.id));
       const counts = rebuildIndexes(nextParcels);
+      const unfiled = computeUnfiledCounts(nextParcels);
       const batchDeltas = new Map<string, { parcel: number; dup: number }>();
       for (const t of targets) {
         const entry = batchDeltas.get(t.batchId) ?? { parcel: 0, dup: 0 };
@@ -1420,7 +1659,9 @@ export const useScannerStore = create<ScannerState>((set, get) => {
 
       set((s) => ({
         parcels: nextParcels,
+        folderParcels: s.folderParcels.filter((p) => !idSet.has(p.id)),
         ...counts,
+        ...unfiled,
         activeBatch:
           s.activeBatch && batchDeltas.has(s.activeBatch.id)
             ? {
@@ -1588,6 +1829,14 @@ export const useScannerStore = create<ScannerState>((set, get) => {
           }
           return {
             parcels: nextParcels,
+            folderParcels: s.loadedFolderKey
+              ? nextParcels.filter(
+                  (p) =>
+                    parseFolderKey(p.listType ?? 'normal', p.folderId ?? null) ===
+                    s.loadedFolderKey
+                )
+              : [],
+            ...computeUnfiledCounts(nextParcels),
             folderCounts: nextFolderCounts,
             normalCourierCounts:
               courierChanged && !isRefund

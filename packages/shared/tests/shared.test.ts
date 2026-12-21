@@ -2,27 +2,36 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildOrganizedImagePath,
+  canMoveFolder,
+  computeFolderTreeStats,
   COURIER_COLORS,
   COURIERS,
   CSV_COLUMNS,
   detectCourierFromTracking,
   evaluateCodeInReticle,
   evaluateScanConsensus,
+  flattenFoldersForTree,
   formatBytes,
   formatDateFolder,
   formatDateHeading,
   formatDateTime,
   formatTimeHms,
   generateParcelsCsv,
+  getChildFolders,
+  getDescendantFolderIds,
+  getFolderBreadcrumb,
+  getFolderPathString,
   groupParcelsByDate,
   isFallbackSymbologyAllowed,
   mapParcelsToCsvRows,
+  MAX_FOLDER_DEPTH,
   normalizeFolderName,
   normalizeSku,
   sanitizeFilenameSegment,
   validateAndDetectPhCourier,
   validateScanForAnyCourier,
   validateScanForSelectedCourier,
+  type FolderRecord,
   type ParcelRecord,
 } from '../src';
 
@@ -305,6 +314,86 @@ describe('validateScanForAnyCourier and folder helpers', () => {
     assert.equal(normalizeSku('  SKU   1234-A  '), 'SKU 1234-A');
     const longSku = 'X'.repeat(80);
     assert.equal(normalizeSku(longSku)?.length, 64);
+  });
+});
+
+describe('hierarchical folder tree helpers', () => {
+  const mkFolder = (
+    id: string,
+    name: string,
+    parentId: string | null = null,
+    listType: 'normal' | 'refund' = 'normal'
+  ): FolderRecord => ({
+    id,
+    name,
+    parentId,
+    listType,
+    anyCourier: true,
+    createdAt: '2026-12-21T00:00:00.000Z',
+  });
+
+  const tree: FolderRecord[] = [
+    mkFolder('a', 'Folder A'),
+    mkFolder('b', 'Folder B'),
+    mkFolder('a1', 'Subfolder A1', 'a'),
+    mkFolder('a2', 'Subfolder A2', 'a'),
+    mkFolder('a21', 'Subfolder A2-1', 'a2'),
+    mkFolder('b1', 'Subfolder B1', 'b'),
+    mkFolder('r1', 'Refund Root', null, 'refund'),
+  ];
+
+  it('lists root and child folders sorted alphabetically per listType', () => {
+    assert.deepEqual(
+      getChildFolders(tree, null, 'normal').map((f) => f.id),
+      ['a', 'b']
+    );
+    assert.deepEqual(
+      getChildFolders(tree, 'a', 'normal').map((f) => f.id),
+      ['a1', 'a2']
+    );
+    assert.deepEqual(
+      getChildFolders(tree, null, 'refund').map((f) => f.id),
+      ['r1']
+    );
+  });
+
+  it('builds breadcrumbs and path strings accurately', () => {
+    assert.deepEqual(
+      getFolderBreadcrumb(tree, 'a21').map((f) => f.name),
+      ['Folder A', 'Subfolder A2', 'Subfolder A2-1']
+    );
+    assert.equal(getFolderPathString(tree, 'a21'), 'Folder A / Subfolder A2 / Subfolder A2-1');
+    assert.equal(getFolderPathString(tree, null), '');
+  });
+
+  it('collects descendants and enforces move constraints (self, cycle, listType, depth)', () => {
+    assert.deepEqual(Array.from(getDescendantFolderIds(tree, 'a')).sort(), ['a1', 'a2', 'a21']);
+    assert.equal(canMoveFolder(tree, 'a', 'b').allowed, true);
+    assert.equal(canMoveFolder(tree, 'a', 'a').allowed, false);
+    assert.equal(canMoveFolder(tree, 'a', 'a21').allowed, false);
+    assert.equal(canMoveFolder(tree, 'a', 'r1').allowed, false);
+
+    // Build a chain at MAX_FOLDER_DEPTH to verify overflow blocking
+    const deep: FolderRecord[] = [];
+    for (let i = 0; i < MAX_FOLDER_DEPTH; i += 1) {
+      deep.push(mkFolder(`d${i}`, `D${i}`, i === 0 ? null : `d${i - 1}`));
+    }
+    deep.push(mkFolder('extra', 'Extra', null));
+    assert.equal(canMoveFolder(deep, 'extra', `d${MAX_FOLDER_DEPTH - 1}`).allowed, false);
+  });
+
+  it('flattens tree in pre-order respecting exclusions and computes recursive stats', () => {
+    const flat = flattenFoldersForTree(tree, 'normal', new Set(['a2', 'a21']));
+    assert.deepEqual(
+      flat.map((n) => `${n.depth}:${n.folder.id}`),
+      ['0:a', '1:a1', '0:b', '1:b1']
+    );
+    const stats = computeFolderTreeStats(tree, { a: 2, a1: 3, a21: 5, b1: 1 });
+    assert.equal(stats.totalCounts.a, 10);
+    assert.equal(stats.totalCounts.a2, 5);
+    assert.equal(stats.directCounts.a, 2);
+    assert.equal(stats.subfolderCounts.a, 2);
+    assert.equal(stats.totalCounts.b, 1);
   });
 });
 

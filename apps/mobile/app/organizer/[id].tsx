@@ -10,6 +10,7 @@ import {
   CourierCode,
   COURIER_COLORS,
   COURIERS,
+  getFolderPathString,
 } from '@scantrack/shared';
 import { useScannerStore } from '../../src/store/useScannerStore';
 import { ScreenHeader } from '../../src/components/ScreenHeader';
@@ -45,10 +46,10 @@ export default function OrganizerScreen() {
   }
 
   const currentListType = parcel.listType ?? 'normal';
-  const availableFolders = folders.filter((f) => f.listType === currentListType);
   const selectedFolder = folderId
-    ? availableFolders.find((f) => f.id === folderId) ?? null
+    ? folders.find((f) => f.id === folderId && f.listType === currentListType) ?? null
     : null;
+  const selectedFolderPath = folderId ? getFolderPathString(folders, folderId) : '';
 
   const previewPath = buildOrganizedImagePath(
     trackingId || parcel.trackingNumber,
@@ -145,7 +146,7 @@ export default function OrganizerScreen() {
                   Destination Folder
                 </Text>
                 <Text className="font-medium text-sm text-light-on-surface" numberOfLines={1}>
-                  {selectedFolder?.name ?? 'No folder (default)'}
+                  {selectedFolderPath ? `Home / ${selectedFolderPath}` : 'Unfiled (No folder)'}
                 </Text>
               </View>
             </View>
@@ -213,13 +214,20 @@ export default function OrganizerScreen() {
         title="Destination Folder"
         subtitle={trackingId || parcel.trackingNumber}
         listType={currentListType}
-        folders={availableFolders}
+        folders={folders}
         selectedFolderId={folderId}
         folderCounts={folderCounts}
+        createParentId={folderId ?? null}
+        rootLabel="Unfiled (No Folder)"
+        rootSubtitle="Keep outside any folder"
         onClose={() => setFolderPopupOpen(false)}
         onSelect={(nextId) => setFolderId(nextId)}
-        onCreateFolder={async (name, anyCourier) => {
-          return createFolder(name, currentListType, { anyCourier, setActive: false });
+        onCreateFolder={async (name, anyCourier, parentId) => {
+          return createFolder(name, currentListType, {
+            parentId: parentId ?? null,
+            anyCourier,
+            setActive: false,
+          });
         }}
       />
     </SafeAreaView>

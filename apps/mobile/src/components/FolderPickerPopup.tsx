@@ -13,7 +13,12 @@ import {
   View,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { FolderRecord, ParcelListType } from '@scantrack/shared';
+import {
+  computeFolderTreeStats,
+  flattenFoldersForTree,
+  FolderRecord,
+  ParcelListType,
+} from '@scantrack/shared';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface FolderPickerPopupProps {
@@ -24,9 +29,17 @@ interface FolderPickerPopupProps {
   folders: FolderRecord[];
   selectedFolderId: string | null;
   folderCounts?: Record<string, number>;
+  excludeFolderIds?: Set<string>;
+  rootLabel?: string;
+  rootSubtitle?: string;
+  createParentId?: string | null;
   showAnyCourierToggle?: boolean;
   onSelect: (folderId: string | null) => void | Promise<void>;
-  onCreateFolder?: (name: string, anyCourier: boolean) => Promise<FolderRecord>;
+  onCreateFolder?: (
+    name: string,
+    anyCourier: boolean,
+    parentId?: string | null
+  ) => Promise<FolderRecord>;
   onToggleAnyCourier?: (folderId: string) => Promise<void>;
   onClose: () => void;
 }
@@ -39,6 +52,10 @@ export function FolderPickerPopup({
   folders,
   selectedFolderId,
   folderCounts = {},
+  excludeFolderIds,
+  rootLabel = 'Home (Main Directory)',
+  rootSubtitle,
+  createParentId = null,
   showAnyCourierToggle = false,
   onSelect,
   onCreateFolder,
@@ -165,7 +182,7 @@ export function FolderPickerPopup({
     setError(null);
     setSubmitting(true);
     try {
-      const created = await onCreateFolder(trimmed, newAnyCourier);
+      const created = await onCreateFolder(trimmed, newAnyCourier, createParentId);
       await onSelect(created.id);
       onClose();
     } catch (err) {
@@ -176,6 +193,11 @@ export function FolderPickerPopup({
   };
 
   const listLabel = isRefund ? 'Refund/Cancel' : 'Scans';
+  const treeNodes = flattenFoldersForTree(folders, listType, excludeFolderIds);
+  const treeStats = computeFolderTreeStats(
+    folders.filter((f) => f.listType === listType),
+    folderCounts
+  );
 
   return (
     <View style={styles.overlay} pointerEvents={visible ? 'auto' : 'none'}>
@@ -274,7 +296,7 @@ export function FolderPickerPopup({
                     ]}
                     numberOfLines={1}
                   >
-                    No Folder (Default)
+                    {rootLabel}
                   </Text>
                   <Text
                     style={[
@@ -283,7 +305,8 @@ export function FolderPickerPopup({
                     ]}
                     numberOfLines={1}
                   >
-                    {showAnyCourierToggle ? 'Uses courier wheel lock' : 'Unfiled item'}
+                    {rootSubtitle ??
+                      (showAnyCourierToggle ? 'Uses courier wheel lock' : 'Unfiled / root level')}
                   </Text>
                 </View>
               </View>
@@ -292,15 +315,16 @@ export function FolderPickerPopup({
               ) : null}
             </Pressable>
 
-            {folders.length === 0 ? (
+            {treeNodes.length === 0 ? (
               <View style={styles.emptyState}>
                 <MaterialIcons name="create-new-folder" size={26} color="#94A3B8" />
                 <Text style={styles.emptyText}>No folders in {listLabel} yet</Text>
               </View>
             ) : (
-              folders.map((folder) => {
+              treeNodes.map(({ folder, depth }) => {
                 const isSelected = selectedFolderId === folder.id;
-                const count = folderCounts[folder.id] ?? 0;
+                const totalCount = treeStats.totalCounts[folder.id] ?? 0;
+                const subCount = treeStats.subfolderCounts[folder.id] ?? 0;
                 return (
                   <Pressable
                     key={folder.id}
@@ -308,6 +332,7 @@ export function FolderPickerPopup({
                     disabled={submitting}
                     style={[
                       styles.optionRow,
+                      depth > 0 && { marginLeft: Math.min(depth, 5) * 14 },
                       isSelected
                         ? { backgroundColor: accentTintBg, borderColor: accentBg }
                         : styles.optionRowDefault,
@@ -330,7 +355,8 @@ export function FolderPickerPopup({
                           {folder.name}
                         </Text>
                         <Text style={styles.optionMeta} numberOfLines={1}>
-                          {count} item{count === 1 ? '' : 's'} ·{' '}
+                          {subCount > 0 ? `${subCount} subfolder${subCount === 1 ? '' : 's'} · ` : ''}
+                          {totalCount} item{totalCount === 1 ? '' : 's'} ·{' '}
                           {folder.anyCourier ? 'Any Courier' : 'Courier Lock'}
                         </Text>
                       </View>

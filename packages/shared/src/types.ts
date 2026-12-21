@@ -16,6 +16,7 @@ export type ParcelListType = 'normal' | 'refund';
 export interface FolderRecord {
   id: string;
   name: string;
+  parentId?: string | null;
   listType: ParcelListType;
   anyCourier: boolean;
   createdAt: string;
