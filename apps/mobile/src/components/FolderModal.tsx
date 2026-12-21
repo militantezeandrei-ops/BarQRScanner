@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   BackHandler,
   KeyboardAvoidingView,
   Platform,
@@ -50,27 +51,84 @@ export function FolderModal({
   onToggleAnyCourier,
   onDelete,
 }: FolderModalProps) {
+  const [rendered, setRendered] = useState(visible);
   const [nameInput, setNameInput] = useState('');
   const [anyCourier, setAnyCourier] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const cardScale = useRef(new Animated.Value(0.92)).current;
+  const cardTranslateY = useRef(new Animated.Value(16)).current;
+  const isClosingRef = useRef(false);
 
   const isRefund = listType === 'refund';
   const accentBg = isRefund ? '#EF4444' : '#10B981';
   const accentText = isRefund ? '#FFFFFF' : '#002113';
 
   useEffect(() => {
-    if (!visible) return;
-    if (mode === 'manage' && folder) {
-      setNameInput(folder.name);
-      setAnyCourier(folder.anyCourier);
-    } else {
-      setNameInput('');
-      setAnyCourier(true);
+    if (visible) {
+      isClosingRef.current = false;
+      setRendered(true);
+      if (mode === 'manage' && folder) {
+        setNameInput(folder.name);
+        setAnyCourier(folder.anyCourier);
+      } else {
+        setNameInput('');
+        setAnyCourier(true);
+      }
+      setError(null);
+      setSubmitting(false);
+
+      backdropOpacity.setValue(0);
+      cardScale.setValue(0.92);
+      cardTranslateY.setValue(16);
+
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 1,
+          duration: 170,
+          useNativeDriver: true,
+        }),
+        Animated.spring(cardScale, {
+          toValue: 1,
+          stiffness: 360,
+          damping: 26,
+          mass: 0.75,
+          useNativeDriver: true,
+        }),
+        Animated.timing(cardTranslateY, {
+          toValue: 0,
+          duration: 190,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    } else if (rendered && !isClosingRef.current) {
+      isClosingRef.current = true;
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 0,
+          duration: 140,
+          useNativeDriver: true,
+        }),
+        Animated.timing(cardScale, {
+          toValue: 0.94,
+          duration: 140,
+          useNativeDriver: true,
+        }),
+        Animated.timing(cardTranslateY, {
+          toValue: 10,
+          duration: 140,
+          useNativeDriver: true,
+        }),
+      ]).start(({ finished }) => {
+        if (finished) {
+          setRendered(false);
+          isClosingRef.current = false;
+        }
+      });
     }
-    setError(null);
-    setSubmitting(false);
-  }, [visible, mode, folder]);
+  }, [visible, rendered, mode, folder, backdropOpacity, cardScale, cardTranslateY]);
 
   useEffect(() => {
     if (!visible) return;
@@ -83,7 +141,7 @@ export function FolderModal({
     return () => sub.remove();
   }, [visible, submitting, onClose]);
 
-  if (!visible) return null;
+  if (!rendered) return null;
 
   const handleCreate = async (openScanner: boolean) => {
     if (submitting || (!onCreate && !onCreateAndScan)) return;
@@ -153,19 +211,34 @@ export function FolderModal({
   const listLabel = isRefund ? 'Refund/Cancel' : 'Scans';
 
   return (
-    <View style={styles.backdrop}>
-      <Pressable
-        style={styles.backdropTap}
-        onPress={() => {
-          if (!submitting) onClose();
-        }}
-      />
+    <View style={styles.backdrop} pointerEvents={visible ? 'auto' : 'none'}>
+      <Animated.View
+        style={[
+          styles.backdropTap,
+          { backgroundColor: 'rgba(11, 15, 20, 0.62)', opacity: backdropOpacity },
+        ]}
+      >
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={() => {
+            if (!submitting) onClose();
+          }}
+        />
+      </Animated.View>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.keyboardWrap}
         pointerEvents="box-none"
       >
-        <View style={styles.card}>
+        <Animated.View
+          style={[
+            styles.card,
+            {
+              opacity: backdropOpacity,
+              transform: [{ scale: cardScale }, { translateY: cardTranslateY }],
+            },
+          ]}
+        >
           {/* Header */}
           <View style={styles.headerRow}>
             <View style={styles.headerTitleWrap}>
@@ -417,7 +490,7 @@ export function FolderModal({
               </ScrollView>
             </View>
           ) : null}
-        </View>
+        </Animated.View>
       </KeyboardAvoidingView>
     </View>
   );
@@ -431,7 +504,6 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     zIndex: 100,
-    backgroundColor: 'rgba(11, 15, 20, 0.62)',
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 18,

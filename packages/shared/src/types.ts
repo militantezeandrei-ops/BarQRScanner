@@ -64,6 +64,7 @@ export interface BatchRecord {
 export interface ParcelRecord {
   id: string;
   trackingNumber: string;
+  sku?: string | null;
   courier: CourierCode;
   serviceLevel?: string;
   barcodeFormat: BarcodeFormat;
@@ -122,6 +123,7 @@ export interface CsvExportRow {
   courier: string;
   list_type: string;
   folder: string;
+  sku: string;
   barcode_format: string;
   scan_date: string;
   scan_time: string;

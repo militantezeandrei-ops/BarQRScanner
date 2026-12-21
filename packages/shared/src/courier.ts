@@ -467,6 +467,12 @@ export function normalizeFolderName(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ').slice(0, 40).trim();
 }
 
+export function normalizeSku(raw: string | null | undefined): string | null {
+  if (raw == null) return null;
+  const normalized = raw.trim().replace(/\s+/g, ' ').slice(0, 64).trim();
+  return normalized.length > 0 ? normalized : null;
+}
+
 /**
  * Validates a scanned barcode/QR in Any-Courier Rapid Scan mode (inside folders).
  * - Accepts any of the 9 PH couriers immediately with mismatch: false so rapid

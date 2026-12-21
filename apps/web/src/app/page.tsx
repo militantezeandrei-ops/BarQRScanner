@@ -2,7 +2,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Cloud, Download, X } from 'lucide-react';
-import type { BatchRecord, ParcelRecord } from '@scantrack/shared';
+import type { BatchRecord, FolderRecord, ParcelListType, ParcelRecord } from '@scantrack/shared';
+import { normalizeFolderName, normalizeSku } from '@scantrack/shared';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { DEMO_BATCHES, DEMO_PARCELS } from '@/lib/mockData';
 import { downloadParcelsCsv } from '@/lib/csvExport';
@@ -18,6 +19,8 @@ import { ImageViewerModal } from '@/components/ImageViewerModal';
 
 type DashboardTab = 'parcels' | 'batches';
 
+const WEB_FOLDERS_STORAGE_KEY = 'scantrack_web_folders_v1';
+
 export default function PersonalDashboardPage() {
   const [activeTab, setActiveTab] = useState<DashboardTab>('parcels');
   const [parcels, setParcels] = useState<ParcelRecord[]>(
@@ -26,11 +29,35 @@ export default function PersonalDashboardPage() {
   const [batches, setBatches] = useState<BatchRecord[]>(
     isSupabaseConfigured ? [] : DEMO_BATCHES
   );
+  const [customFolders, setCustomFolders] = useState<FolderRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [viewerParcel, setViewerParcel] = useState<ParcelRecord | null>(null);
   const [notification, setNotification] = useState<WebIslandNotification | null>(null);
   const notifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(WEB_FOLDERS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as FolderRecord[];
+        if (Array.isArray(parsed)) {
+          setCustomFolders(parsed);
+        }
+      }
+    } catch {
+      // Ignore storage read failures
+    }
+  }, []);
+
+  const persistFolders = useCallback((next: FolderRecord[]) => {
+    setCustomFolders(next);
+    try {
+      window.localStorage.setItem(WEB_FOLDERS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage write failures
+    }
+  }, []);
 
   const dismissNotification = useCallback(() => {
     if (notifTimerRef.current) {
@@ -110,6 +137,7 @@ export default function PersonalDashboardPage() {
           const mappedParcels: ParcelRecord[] = (parcelRows ?? []).map((r) => ({
             id: String(r.id),
             trackingNumber: String(r.tracking_number),
+            sku: r.sku ? String(r.sku) : null,
             courier: r.courier,
             serviceLevel: r.service_level ?? undefined,
             barcodeFormat: r.barcode_format ?? 'CODE-128',
@@ -242,6 +270,98 @@ export default function PersonalDashboardPage() {
     pushNotification('success', 'CSV Exported', `${parcels.length} barcode records`);
   }, [parcels, pushNotification]);
 
+  const handleCreateFolder = useCallback(
+    (rawName: string, listType: ParcelListType): FolderRecord | null => {
+      const name = normalizeFolderName(rawName);
+      if (!name) return null;
+      const existing = customFolders.find(
+        (f) => f.listType === listType && f.name.toLowerCase() === name.toLowerCase()
+      );
+      if (existing) {
+        pushNotification('info', 'Folder Already Exists', existing.name);
+        return existing;
+      }
+      const created: FolderRecord = {
+        id: `fld-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        name,
+        listType,
+        anyCourier: true,
+        createdAt: new Date().toISOString(),
+      };
+      persistFolders([created, ...customFolders]);
+      pushNotification('success', 'Folder Created', `${created.name} · ${listType === 'refund' ? 'Refund/Cancel' : 'Scans'}`);
+      return created;
+    },
+    [customFolders, persistFolders, pushNotification]
+  );
+
+  const handleUpdateSku = useCallback(
+    async (parcelId: string, rawSku: string | null) => {
+      const nextSku = normalizeSku(rawSku);
+      setParcels((prev) =>
+        prev.map((p) => (p.id === parcelId ? { ...p, sku: nextSku } : p))
+      );
+      if (isSupabaseConfigured && supabase) {
+        const { error } = await supabase
+          .from('parcels')
+          .update({ sku: nextSku })
+          .eq('id', parcelId);
+        if (error && !error.message.toLowerCase().includes('sku')) {
+          pushNotification('error', 'SKU Sync Failed', error.message);
+          return;
+        }
+      }
+      pushNotification('success', nextSku ? 'SKU Saved' : 'SKU Cleared', nextSku ?? 'Optional SKU removed');
+    },
+    [pushNotification]
+  );
+
+  const handleAssignFolder = useCallback(
+    async (parcelId: string, folderId: string | null, folderName: string | null) => {
+      setParcels((prev) =>
+        prev.map((p) => (p.id === parcelId ? { ...p, folderId, folderName } : p))
+      );
+      if (isSupabaseConfigured && supabase) {
+        const { error } = await supabase
+          .from('parcels')
+          .update({ folder_id: folderId, folder_name: folderName })
+          .eq('id', parcelId);
+        if (
+          error &&
+          !error.message.toLowerCase().includes('folder_id') &&
+          !error.message.toLowerCase().includes('folder_name')
+        ) {
+          pushNotification('error', 'Organize Sync Failed', error.message);
+          return;
+        }
+      }
+      pushNotification(
+        'info',
+        folderName ? `Moved to ${folderName}` : 'Removed from Folder',
+        'Item organization updated'
+      );
+    },
+    [pushNotification]
+  );
+
+  const handleDeleteParcels = useCallback(
+    async (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      setParcels((prev) => prev.filter((p) => !idSet.has(p.id)));
+      if (isSupabaseConfigured && supabase) {
+        const { error } = await supabase.from('parcels').delete().in('id', ids);
+        if (error) {
+          pushNotification('error', 'Delete Sync Failed', error.message);
+          await fetchDashboardData(false);
+          return;
+        }
+      }
+      pushNotification('info', `Deleted ${ids.length} item${ids.length === 1 ? '' : 's'}`, 'Removed from table');
+    },
+    [fetchDashboardData, pushNotification]
+  );
+
   return (
     <div className="min-h-screen flex flex-col bg-light-surface pt-3">
       {/* Floating Dynamic Island Navigation + Live Notification Center */}
@@ -307,7 +427,15 @@ export default function PersonalDashboardPage() {
 
         {/* Active View */}
         {activeTab === 'parcels' ? (
-          <ParcelTable parcels={parcels} onViewImage={(p) => setViewerParcel(p)} />
+          <ParcelTable
+            parcels={parcels}
+            folders={customFolders}
+            onViewImage={(p) => setViewerParcel(p)}
+            onCreateFolder={handleCreateFolder}
+            onUpdateSku={handleUpdateSku}
+            onAssignFolder={handleAssignFolder}
+            onDeleteParcels={handleDeleteParcels}
+          />
         ) : (
           <BatchPanel
             batches={batches}

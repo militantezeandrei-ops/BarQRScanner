@@ -18,6 +18,7 @@ import {
   isFallbackSymbologyAllowed,
   mapParcelsToCsvRows,
   normalizeFolderName,
+  normalizeSku,
   sanitizeFilenameSegment,
   validateAndDetectPhCourier,
   validateScanForAnyCourier,
@@ -296,6 +297,15 @@ describe('validateScanForAnyCourier and folder helpers', () => {
     const longName = 'A'.repeat(60);
     assert.equal(normalizeFolderName(longName).length, 40);
   });
+
+  it('normalizes optional SKUs cleanly and returns null when empty', () => {
+    assert.equal(normalizeSku(undefined), null);
+    assert.equal(normalizeSku(null), null);
+    assert.equal(normalizeSku('   '), null);
+    assert.equal(normalizeSku('  SKU   1234-A  '), 'SKU 1234-A');
+    const longSku = 'X'.repeat(80);
+    assert.equal(normalizeSku(longSku)?.length, 64);
+  });
 });
 
 describe('path and formatting helpers', () => {
@@ -441,6 +451,7 @@ describe('CSV export helpers', () => {
     {
       id: 'pcl-2',
       trackingNumber: '781234567890',
+      sku: 'SKU-BAG-01',
       courier: 'J&T Express',
       serviceLevel: 'J&T Express',
       barcodeFormat: 'QR_CODE',
@@ -473,6 +484,7 @@ describe('CSV export helpers', () => {
         courier: 'J&T Express',
         list_type: 'refund',
         folder: 'Refund Bin A',
+        sku: 'SKU-BAG-01',
         barcode_format: 'QR_CODE',
         scan_date: formatDateFolder('2026-12-18T10:20:00.000Z'),
         scan_time: formatTimeHms('2026-12-18T10:20:00.000Z'),
@@ -483,6 +495,7 @@ describe('CSV export helpers', () => {
         courier: 'SPX/Shopee',
         list_type: 'normal',
         folder: '',
+        sku: '',
         barcode_format: 'CODE-128',
         scan_date: formatDateFolder('2026-12-18T10:15:00.000Z'),
         scan_time: formatTimeHms('2026-12-18T10:15:00.000Z'),
@@ -501,8 +514,8 @@ describe('CSV export helpers', () => {
 
     assert.equal(lines.length, 3);
     assert.equal(lines[0], CSV_COLUMNS.join(','));
-    assert.equal(lines[1], `781234567890,J&T Express,refund,Refund Bin A,QR_CODE,${date2},${time2},duplicate`);
-    assert.equal(lines[2], `SPEPH061234567890,SPX/Shopee,normal,,CODE-128,${date1},${time1},verified`);
+    assert.equal(lines[1], `781234567890,J&T Express,refund,Refund Bin A,SKU-BAG-01,QR_CODE,${date2},${time2},duplicate`);
+    assert.equal(lines[2], `SPEPH061234567890,SPX/Shopee,normal,,,CODE-128,${date1},${time1},verified`);
   });
 });
 

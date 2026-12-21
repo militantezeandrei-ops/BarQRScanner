@@ -14,15 +14,22 @@ import {
 import { useScannerStore } from '../../src/store/useScannerStore';
 import { ScreenHeader } from '../../src/components/ScreenHeader';
 import { ImageActionIcon } from '../../src/components/ImageActionIcon';
+import { FolderPickerPopup } from '../../src/components/FolderPickerPopup';
 
 export default function OrganizerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const parcel = useScannerStore((s) => (id ? s.getParcelById(id) : null));
+  const folders = useScannerStore((s) => s.folders);
+  const folderCounts = useScannerStore((s) => s.folderCounts);
+  const createFolder = useScannerStore((s) => s.createFolder);
   const organizeParcel = useScannerStore((s) => s.organizeParcel);
 
   const [courier, setCourier] = useState<CourierCode>(parcel?.courier ?? 'SPX/Shopee');
   const [trackingId, setTrackingId] = useState(parcel?.trackingNumber ?? '');
+  const [sku, setSku] = useState(parcel?.sku ?? '');
+  const [folderId, setFolderId] = useState<string | null>(parcel?.folderId ?? null);
+  const [folderPopupOpen, setFolderPopupOpen] = useState(false);
 
   if (!parcel) {
     return (
@@ -37,10 +44,17 @@ export default function OrganizerScreen() {
     );
   }
 
+  const currentListType = parcel.listType ?? 'normal';
+  const availableFolders = folders.filter((f) => f.listType === currentListType);
+  const selectedFolder = folderId
+    ? availableFolders.find((f) => f.id === folderId) ?? null
+    : null;
+
   const previewPath = buildOrganizedImagePath(
     trackingId || parcel.trackingNumber,
     courier,
-    parcel.scannedAt
+    parcel.scannedAt,
+    selectedFolder?.name ?? null
   ).fullRelativePath;
 
   const handleSave = async () => {
@@ -48,6 +62,8 @@ export default function OrganizerScreen() {
       courier,
       batchCode: parcel.batchCode,
       trackingNumber: trackingId.trim() || parcel.trackingNumber,
+      sku,
+      folderId,
     });
     router.back();
   };
@@ -92,6 +108,49 @@ export default function OrganizerScreen() {
               <MaterialIcons name="content-copy" size={18} color="#006C49" />
             </Pressable>
           </View>
+
+          <View className="gap-1.5">
+            <View className="flex-row items-center justify-between">
+              <Text className="font-medium text-[11px] uppercase tracking-wider text-light-on-surface-variant">
+                SKU
+              </Text>
+              <Text className="font-sans text-[11px] text-light-on-surface-variant">
+                Optional
+              </Text>
+            </View>
+            <TextInput
+              value={sku}
+              onChangeText={setSku}
+              placeholder="Optional SKU (leave empty if none)"
+              placeholderTextColor="#94A3B8"
+              maxLength={64}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              className="bg-light-surface-container-low border border-light-outline-variant rounded-md px-3 py-2 font-mono text-sm text-light-on-surface"
+            />
+          </View>
+
+          <Pressable
+            onPress={() => setFolderPopupOpen(true)}
+            className="flex-row items-center justify-between bg-light-surface-container-low border border-light-outline-variant rounded-md px-3 py-2.5 active:opacity-85"
+          >
+            <View className="flex-row items-center gap-2 flex-1 min-w-0">
+              <MaterialIcons
+                name={selectedFolder ? 'folder-open' : 'folder'}
+                size={18}
+                color={selectedFolder ? '#047857' : '#64748B'}
+              />
+              <View className="flex-1 min-w-0">
+                <Text className="font-medium text-[10px] uppercase tracking-wider text-light-on-surface-variant">
+                  Destination Folder
+                </Text>
+                <Text className="font-medium text-sm text-light-on-surface" numberOfLines={1}>
+                  {selectedFolder?.name ?? 'No folder (default)'}
+                </Text>
+              </View>
+            </View>
+            <MaterialIcons name="keyboard-arrow-down" size={20} color="#64748B" />
+          </Pressable>
 
           <View className="flex-row flex-wrap gap-2">
             {COURIERS.map((c) => {
@@ -148,6 +207,21 @@ export default function OrganizerScreen() {
           </Text>
         </View>
       </ScrollView>
+
+      <FolderPickerPopup
+        visible={folderPopupOpen}
+        title="Destination Folder"
+        subtitle={trackingId || parcel.trackingNumber}
+        listType={currentListType}
+        folders={availableFolders}
+        selectedFolderId={folderId}
+        folderCounts={folderCounts}
+        onClose={() => setFolderPopupOpen(false)}
+        onSelect={(nextId) => setFolderId(nextId)}
+        onCreateFolder={async (name, anyCourier) => {
+          return createFolder(name, currentListType, { anyCourier, setActive: false });
+        }}
+      />
     </SafeAreaView>
   );
 }

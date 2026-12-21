@@ -10,6 +10,7 @@ import {
   formatDateFolder,
   formatTimeHms,
   normalizeFolderName,
+  normalizeSku,
   ParcelListType,
   ParcelRecord,
   ScannerSettings,
@@ -22,6 +23,7 @@ import {
   createBatch,
   deleteFolderById,
   deleteParcelById,
+  deleteParcelsByIds,
   enqueueSyncItem,
   findDuplicateTracking,
   getActiveBatch,
@@ -37,6 +39,7 @@ import {
   updateParcelListType,
   updateParcelLocalPhoto,
   updateParcelOrganization,
+  updateParcelSku as updateParcelSkuDb,
 } from '../lib/sqlite';
 import { playDuplicateAlert, playSuccessBell } from '../lib/sound';
 import {
@@ -56,6 +59,7 @@ export interface ParcelDisplayMeta {
   trackingLower: string;
   courierLower: string;
   folderLower: string;
+  skuLower: string;
 }
 
 export interface LastScanFeedback {
@@ -98,6 +102,7 @@ export function getParcelDisplayMeta(parcel: ParcelRecord): ParcelDisplayMeta {
     trackingLower: parcel.trackingNumber.toLowerCase(),
     courierLower: parcel.courier.toLowerCase(),
     folderLower: (parcel.folderName ?? '').toLowerCase(),
+    skuLower: (parcel.sku ?? '').toLowerCase(),
   };
   parcelDisplayCache.set(parcel, meta);
   return meta;
@@ -208,6 +213,7 @@ interface ScannerState {
   toggleFolderAnyCourier: (id: string) => Promise<void>;
   deleteFolder: (id: string) => Promise<void>;
   assignParcelFolder: (parcelId: string, folderId: string | null) => Promise<void>;
+  updateParcelSku: (parcelId: string, rawSku: string | null) => Promise<void>;
   hydrate: () => Promise<void>;
   refreshData: () => Promise<void>;
   togglePause: () => void;
@@ -241,9 +247,16 @@ interface ScannerState {
   createNewBatch: (name: string) => Promise<BatchRecord>;
   closeActiveBatch: () => Promise<void>;
   removeParcel: (id: string) => Promise<void>;
+  removeParcelsBulk: (ids: string[]) => Promise<number>;
   organizeParcel: (
     id: string,
-    updates: { courier: CourierCode; batchCode: string; trackingNumber: string }
+    updates: {
+      courier: CourierCode;
+      batchCode: string;
+      trackingNumber: string;
+      sku?: string | null;
+      folderId?: string | null;
+    }
   ) => Promise<void>;
 }
 
@@ -597,6 +610,63 @@ export const useScannerStore = create<ScannerState>((set, get) => {
         title: nextFolderName ? `Moved to ${nextFolderName}` : 'Removed from Folder',
         subtitle: parcel.trackingNumber,
         badge: 'DIR',
+      });
+    },
+
+    updateParcelSku: async (parcelId, rawSku) => {
+      const parcel = parcelByIdIndex.get(parcelId) ?? get().parcels.find((p) => p.id === parcelId);
+      if (!parcel) return;
+      const nextSku = normalizeSku(rawSku);
+      if ((parcel.sku ?? null) === nextSku) return;
+
+      await updateParcelSkuDb(parcelId, nextSku);
+      const nowIso = new Date().toISOString();
+      await enqueueSyncItem({
+        id: `sq-${parcelId}`,
+        parcelId,
+        trackingNumber: parcel.trackingNumber,
+        operation: 'upsert_parcel',
+        payloadJson: JSON.stringify({
+          parcelId,
+          trackingNumber: parcel.trackingNumber,
+          sku: nextSku,
+        }),
+        status: 'queued',
+        retryCount: 0,
+        lastError: null,
+        sizeBytes: 256,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      const updated: ParcelRecord = {
+        ...parcel,
+        sku: nextSku,
+        syncStatus: 'pending',
+      };
+      parcelByIdIndex.set(parcelId, updated);
+      const trackingKey = updated.trackingNumber.trim();
+      if (trackingIndex.get(trackingKey)?.id === parcelId) {
+        trackingIndex.set(trackingKey, updated);
+      }
+
+      set((s) => ({
+        parcels: s.parcels.map((p) => (p.id === parcelId ? updated : p)),
+        lastFeedback:
+          s.lastFeedback && s.lastFeedback.parcel.id === parcelId
+            ? { ...s.lastFeedback, parcel: updated }
+            : s.lastFeedback && s.lastFeedback.originalParcel?.id === parcelId
+            ? { ...s.lastFeedback, originalParcel: updated }
+            : s.lastFeedback,
+      }));
+      useSyncStore.getState().recordEnqueuedItem(256);
+      triggerBackgroundSync();
+
+      useNotificationStore.getState().notify({
+        type: 'success',
+        title: nextSku ? 'SKU Saved' : 'SKU Cleared',
+        subtitle: nextSku ? `${parcel.trackingNumber} · ${nextSku}` : parcel.trackingNumber,
+        badge: 'SKU',
       });
     },
 
@@ -1299,14 +1369,123 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       }
     },
 
+    removeParcelsBulk: async (ids) => {
+      const uniqueIds = Array.from(new Set(ids));
+      if (uniqueIds.length === 0) return 0;
+
+      const targets: ParcelRecord[] = [];
+      for (const id of uniqueIds) {
+        const found = parcelByIdIndex.get(id) ?? get().parcels.find((p) => p.id === id);
+        if (found) targets.push(found);
+      }
+      if (targets.length === 0) return 0;
+
+      const idSet = new Set(targets.map((t) => t.id));
+      await Promise.all(targets.map((t) => deleteLocalParcelPhoto(t.localImageUri)));
+      await deleteParcelsByIds(Array.from(idSet));
+
+      const nowIso = new Date().toISOString();
+      let enqueuedDeletes = false;
+      for (const target of targets) {
+        if (target.syncStatus === 'synced') {
+          enqueuedDeletes = true;
+          await enqueueSyncItem({
+            id: `sq-del-${target.id}`,
+            parcelId: target.id,
+            trackingNumber: target.trackingNumber,
+            operation: 'delete_parcel',
+            payloadJson: JSON.stringify({ parcelId: target.id }),
+            status: 'queued',
+            retryCount: 0,
+            lastError: null,
+            sizeBytes: 0,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+        }
+      }
+
+      const nextParcels = get().parcels.filter((p) => !idSet.has(p.id));
+      const counts = rebuildIndexes(nextParcels);
+      const batchDeltas = new Map<string, { parcel: number; dup: number }>();
+      for (const t of targets) {
+        const entry = batchDeltas.get(t.batchId) ?? { parcel: 0, dup: 0 };
+        if (t.status === 'duplicate') {
+          entry.dup += 1;
+        } else {
+          entry.parcel += 1;
+        }
+        batchDeltas.set(t.batchId, entry);
+      }
+
+      set((s) => ({
+        parcels: nextParcels,
+        ...counts,
+        activeBatch:
+          s.activeBatch && batchDeltas.has(s.activeBatch.id)
+            ? {
+                ...s.activeBatch,
+                parcelCount: Math.max(
+                  0,
+                  s.activeBatch.parcelCount - (batchDeltas.get(s.activeBatch.id)?.parcel ?? 0)
+                ),
+                duplicateCount: Math.max(
+                  0,
+                  s.activeBatch.duplicateCount - (batchDeltas.get(s.activeBatch.id)?.dup ?? 0)
+                ),
+              }
+            : s.activeBatch,
+        batches: s.batches.map((b) => {
+          const delta = batchDeltas.get(b.id);
+          if (!delta) return b;
+          return {
+            ...b,
+            parcelCount: Math.max(0, b.parcelCount - delta.parcel),
+            duplicateCount: Math.max(0, b.duplicateCount - delta.dup),
+          };
+        }),
+        selectedParcelIds: s.selectedParcelIds.filter((x) => !idSet.has(x)),
+        lastFeedback:
+          s.lastFeedback && idSet.has(s.lastFeedback.parcel.id) ? null : s.lastFeedback,
+      }));
+
+      await useSyncStore.getState().refreshQueueStats();
+      if (enqueuedDeletes) {
+        triggerBackgroundSync();
+      }
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: `Deleted ${targets.length} item${targets.length === 1 ? '' : 's'}`,
+        subtitle: targets.length === 1 ? targets[0].trackingNumber : 'Bulk delete complete',
+        badge: 'DEL',
+      });
+      return targets.length;
+    },
+
     organizeParcel: async (id, updates) => {
       const parcel = parcelByIdIndex.get(id) ?? get().parcels.find((p) => p.id === id);
       const scannedAt = parcel?.scannedAt ?? new Date().toISOString();
+      const hasSkuUpdate = Object.prototype.hasOwnProperty.call(updates, 'sku');
+      const nextSku = hasSkuUpdate ? normalizeSku(updates.sku) : parcel?.sku ?? null;
+      const hasFolderUpdate = Object.prototype.hasOwnProperty.call(updates, 'folderId');
+      const targetList: ParcelListType = parcel?.listType ?? 'normal';
+      const resolvedFolder = hasFolderUpdate
+        ? updates.folderId
+          ? get().folders.find((f) => f.id === updates.folderId && f.listType === targetList) ??
+            null
+          : null
+        : null;
+      const nextFolderId = hasFolderUpdate ? resolvedFolder?.id ?? null : parcel?.folderId ?? null;
+      const nextFolderName = hasFolderUpdate
+        ? resolvedFolder?.name ?? null
+        : parcel?.folderName ?? null;
+      const prevFolderId = parcel?.folderId ?? null;
+
       const { filename, fullRelativePath } = buildOrganizedImagePath(
         updates.trackingNumber,
         updates.courier,
         scannedAt,
-        parcel?.folderName
+        nextFolderName
       );
 
       let nextLocalImageUri: string | null | undefined = undefined;
@@ -1317,7 +1496,7 @@ export const useScannerStore = create<ScannerState>((set, get) => {
             updates.trackingNumber,
             updates.courier,
             scannedAt,
-            parcel?.folderName
+            nextFolderName
           );
           nextLocalImageUri = moved.localUri;
         } catch {
@@ -1332,6 +1511,11 @@ export const useScannerStore = create<ScannerState>((set, get) => {
         imageFilename: filename,
         remoteImagePath: fullRelativePath,
         localImageUri: nextLocalImageUri,
+        sku: nextSku,
+        hasSkuUpdate,
+        folderId: nextFolderId,
+        folderName: nextFolderName,
+        hasFolderUpdate,
       });
       const nowIso = new Date().toISOString();
       await enqueueSyncItem({
@@ -1339,7 +1523,13 @@ export const useScannerStore = create<ScannerState>((set, get) => {
         parcelId: id,
         trackingNumber: updates.trackingNumber,
         operation: 'upsert_parcel',
-        payloadJson: JSON.stringify({ parcelId: id, trackingNumber: updates.trackingNumber }),
+        payloadJson: JSON.stringify({
+          parcelId: id,
+          trackingNumber: updates.trackingNumber,
+          sku: nextSku,
+          folderId: nextFolderId,
+          folderName: nextFolderName,
+        }),
         status: 'queued',
         retryCount: 0,
         lastError: null,
@@ -1354,6 +1544,9 @@ export const useScannerStore = create<ScannerState>((set, get) => {
           courier: updates.courier,
           batchCode: updates.batchCode,
           trackingNumber: updates.trackingNumber,
+          sku: nextSku,
+          folderId: nextFolderId,
+          folderName: nextFolderName,
           imageFilename: filename,
           remoteImagePath: fullRelativePath,
           localImageUri: nextLocalImageUri ?? parcel.localImageUri,
@@ -1383,31 +1576,43 @@ export const useScannerStore = create<ScannerState>((set, get) => {
 
         const courierChanged = parcel.status === 'verified' && parcel.courier !== updates.courier;
         const isRefund = (parcel.listType ?? 'normal') === 'refund';
-        set((s) => ({
-          parcels: nextParcels,
-          normalCourierCounts:
-            courierChanged && !isRefund
-              ? {
-                  ...s.normalCourierCounts,
-                  [parcel.courier]: Math.max(0, (s.normalCourierCounts[parcel.courier] ?? 0) - 1),
-                  [updates.courier]: (s.normalCourierCounts[updates.courier] ?? 0) + 1,
-                }
-              : s.normalCourierCounts,
-          refundCourierCounts:
-            courierChanged && isRefund
-              ? {
-                  ...s.refundCourierCounts,
-                  [parcel.courier]: Math.max(0, (s.refundCourierCounts[parcel.courier] ?? 0) - 1),
-                  [updates.courier]: (s.refundCourierCounts[updates.courier] ?? 0) + 1,
-                }
-              : s.refundCourierCounts,
-          lastFeedback:
-            s.lastFeedback && s.lastFeedback.parcel.id === id
-              ? { ...s.lastFeedback, parcel: updated }
-              : s.lastFeedback && s.lastFeedback.originalParcel?.id === id
-              ? { ...s.lastFeedback, originalParcel: updated }
-              : s.lastFeedback,
-        }));
+        set((s) => {
+          const nextFolderCounts = { ...s.folderCounts };
+          if (hasFolderUpdate && prevFolderId !== nextFolderId) {
+            if (prevFolderId) {
+              nextFolderCounts[prevFolderId] = Math.max(0, (nextFolderCounts[prevFolderId] ?? 0) - 1);
+            }
+            if (nextFolderId) {
+              nextFolderCounts[nextFolderId] = (nextFolderCounts[nextFolderId] ?? 0) + 1;
+            }
+          }
+          return {
+            parcels: nextParcels,
+            folderCounts: nextFolderCounts,
+            normalCourierCounts:
+              courierChanged && !isRefund
+                ? {
+                    ...s.normalCourierCounts,
+                    [parcel.courier]: Math.max(0, (s.normalCourierCounts[parcel.courier] ?? 0) - 1),
+                    [updates.courier]: (s.normalCourierCounts[updates.courier] ?? 0) + 1,
+                  }
+                : s.normalCourierCounts,
+            refundCourierCounts:
+              courierChanged && isRefund
+                ? {
+                    ...s.refundCourierCounts,
+                    [parcel.courier]: Math.max(0, (s.refundCourierCounts[parcel.courier] ?? 0) - 1),
+                    [updates.courier]: (s.refundCourierCounts[updates.courier] ?? 0) + 1,
+                  }
+                : s.refundCourierCounts,
+            lastFeedback:
+              s.lastFeedback && s.lastFeedback.parcel.id === id
+                ? { ...s.lastFeedback, parcel: updated }
+                : s.lastFeedback && s.lastFeedback.originalParcel?.id === id
+                ? { ...s.lastFeedback, originalParcel: updated }
+                : s.lastFeedback,
+          };
+        });
       } else {
         await get().refreshData();
       }

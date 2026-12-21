@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
@@ -17,6 +17,7 @@ import { useScannerStore } from '../../src/store/useScannerStore';
 import { useNotificationStore } from '../../src/store/useNotificationStore';
 import { ScreenHeader } from '../../src/components/ScreenHeader';
 import { StatusBadge } from '../../src/components/StatusBadge';
+import { FolderPickerPopup } from '../../src/components/FolderPickerPopup';
 
 export default function ParcelDetailsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -27,10 +28,19 @@ export default function ParcelDetailsScreen() {
   const organizeParcel = useScannerStore((s) => s.organizeParcel);
   const moveParcelListType = useScannerStore((s) => s.moveParcelListType);
   const assignParcelFolder = useScannerStore((s) => s.assignParcelFolder);
+  const updateParcelSku = useScannerStore((s) => s.updateParcelSku);
+  const createFolder = useScannerStore((s) => s.createFolder);
+  const folderCounts = useScannerStore((s) => s.folderCounts);
 
   const [savingCourier, setSavingCourier] = useState(false);
   const [savingList, setSavingList] = useState(false);
-  const [savingFolder, setSavingFolder] = useState(false);
+  const [savingSku, setSavingSku] = useState(false);
+  const [skuDraft, setSkuDraft] = useState(parcel?.sku ?? '');
+  const [folderPopupOpen, setFolderPopupOpen] = useState(false);
+
+  useEffect(() => {
+    setSkuDraft(parcel?.sku ?? '');
+  }, [parcel?.sku]);
 
   if (!parcel) {
     return (
@@ -112,12 +122,17 @@ export default function ParcelDetailsScreen() {
   const availableFolders = folders.filter((f) => f.listType === currentListType);
 
   const handleAssignFolder = async (nextFolderId: string | null) => {
-    if ((parcel.folderId ?? null) === nextFolderId || savingFolder) return;
-    setSavingFolder(true);
+    if ((parcel.folderId ?? null) === nextFolderId) return;
+    await assignParcelFolder(parcel.id, nextFolderId);
+  };
+
+  const handleSaveSku = async () => {
+    if (savingSku) return;
+    setSavingSku(true);
     try {
-      await assignParcelFolder(parcel.id, nextFolderId);
+      await updateParcelSku(parcel.id, skuDraft);
     } finally {
-      setSavingFolder(false);
+      setSavingSku(false);
     }
   };
 
@@ -203,68 +218,73 @@ export default function ParcelDetailsScreen() {
           </View>
         </View>
 
-        {/* Folder Picker */}
-        {availableFolders.length > 0 || parcel.folderId ? (
-          <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 gap-3">
+        {/* Optional SKU Field */}
+        <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 gap-2.5">
+          <View className="flex-row items-center justify-between">
             <Text className="font-medium text-xs uppercase tracking-wider text-light-on-surface-variant">
-              Folder
+              SKU
             </Text>
-            <View className="flex-row flex-wrap gap-2">
-              <Pressable
-                disabled={savingFolder}
-                onPress={() => void handleAssignFolder(null)}
-                className={`px-3 py-1.5 rounded-full ${
-                  !parcel.folderId
-                    ? 'bg-light-secondary'
-                    : 'bg-light-surface-container-low border border-light-outline-variant'
-                }`}
-              >
-                <Text
-                  className={`font-medium text-xs ${
-                    !parcel.folderId ? 'text-light-on-secondary' : 'text-light-on-surface'
-                  }`}
-                >
-                  None
-                </Text>
-              </Pressable>
-              {availableFolders.map((folder) => {
-                const active = parcel.folderId === folder.id;
-                const isRefundFolder = currentListType === 'refund';
-                return (
-                  <Pressable
-                    key={folder.id}
-                    disabled={savingFolder}
-                    onPress={() => void handleAssignFolder(folder.id)}
-                    className={`flex-row items-center gap-1 px-3 py-1.5 rounded-full ${
-                      active
-                        ? isRefundFolder
-                          ? 'bg-duplicate'
-                          : 'bg-emerald'
-                        : 'bg-light-surface-container-low border border-light-outline-variant'
-                    }`}
-                  >
-                    <MaterialIcons
-                      name="folder"
-                      size={13}
-                      color={active ? (isRefundFolder ? '#FFFFFF' : '#002113') : '#475569'}
-                    />
-                    <Text
-                      className={`font-medium text-xs ${
-                        active
-                          ? isRefundFolder
-                            ? 'text-white'
-                            : 'text-on-emerald'
-                          : 'text-light-on-surface'
-                      }`}
-                    >
-                      {folder.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+            <Text className="font-sans text-[11px] text-light-on-surface-variant">
+              Optional
+            </Text>
+          </View>
+          <View className="flex-row items-center gap-2">
+            <TextInput
+              value={skuDraft}
+              onChangeText={setSkuDraft}
+              placeholder="Enter SKU (leave empty if none)"
+              placeholderTextColor="#94A3B8"
+              maxLength={64}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              returnKeyType="done"
+              onSubmitEditing={() => void handleSaveSku()}
+              className="flex-1 bg-light-surface-container-low border border-light-outline-variant rounded-md px-3 py-2 font-mono text-sm text-light-on-surface"
+            />
+            <Pressable
+              disabled={savingSku}
+              onPress={() => void handleSaveSku()}
+              className="px-3.5 py-2.5 rounded-md bg-light-primary active:opacity-90"
+            >
+              <Text className="font-medium text-xs text-light-on-primary">
+                {savingSku ? 'Saving...' : 'Save'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Simplified Organize Button (opens centered folder popup) */}
+        <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg px-4 py-3 flex-row items-center justify-between gap-3">
+          <View className="flex-row items-center gap-2.5 flex-1 min-w-0">
+            <MaterialIcons
+              name={parcel.folderName ? 'folder-open' : 'folder'}
+              size={20}
+              color={
+                parcel.folderName
+                  ? currentListType === 'refund'
+                    ? '#DC2626'
+                    : '#047857'
+                  : '#64748B'
+              }
+            />
+            <View className="flex-1 min-w-0">
+              <Text className="font-medium text-xs uppercase tracking-wider text-light-on-surface-variant">
+                Folder
+              </Text>
+              <Text className="font-medium text-sm text-light-on-surface" numberOfLines={1}>
+                {parcel.folderName ?? 'No folder'}
+              </Text>
             </View>
           </View>
-        ) : null}
+
+          <Pressable
+            onPress={() => setFolderPopupOpen(true)}
+            className="flex-row items-center gap-1.5 px-3.5 py-2 rounded-full bg-light-secondary active:opacity-90"
+          >
+            <MaterialIcons name="drive-file-move" size={16} color="#FFFFFF" />
+            <Text className="font-medium text-xs text-light-on-secondary">Organize</Text>
+          </Pressable>
+        </View>
 
         {/* Courier Picker */}
         <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 gap-3">
@@ -354,6 +374,21 @@ export default function ParcelDetailsScreen() {
           <Text className="font-medium text-xs text-light-error">Delete</Text>
         </Pressable>
       </ScrollView>
+
+      <FolderPickerPopup
+        visible={folderPopupOpen}
+        title="Organize to Folder"
+        subtitle={parcel.trackingNumber}
+        listType={currentListType}
+        folders={availableFolders}
+        selectedFolderId={parcel.folderId ?? null}
+        folderCounts={folderCounts}
+        onClose={() => setFolderPopupOpen(false)}
+        onSelect={handleAssignFolder}
+        onCreateFolder={async (name, anyCourier) => {
+          return createFolder(name, currentListType, { anyCourier, setActive: false });
+        }}
+      />
     </SafeAreaView>
   );
 }

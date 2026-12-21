@@ -40,7 +40,7 @@ import { useScannerStore } from '../../src/store/useScannerStore';
 import { useNotificationStore } from '../../src/store/useNotificationStore';
 import { ImageActionIcon } from '../../src/components/ImageActionIcon';
 import { CourierWheelPicker } from '../../src/components/CourierWheelPicker';
-import { FolderModal } from '../../src/components/FolderModal';
+import { FolderPickerPopup } from '../../src/components/FolderPickerPopup';
 
 const SAME_CODE_REARM_MS = 2500;
 const IGNORED_NOTICE_THROTTLE_MS = 2200;
@@ -902,18 +902,21 @@ export default function LiveScannerScreen() {
           </View>
         </View>
 
-        {/* Folder Controls Row: Switch / Clear active folder, + Create Folder, Any Courier toggle */}
-        <View className="flex-row items-center gap-1.5 flex-wrap">
+        {/* Compact Single Folder Selector Button (opens centered animated popup) */}
+        <View className="flex-row items-center gap-1.5">
           <Pressable
             onPress={() => setFolderModalOpen(true)}
+            accessibilityRole="button"
             accessibilityLabel={
-              activeFolder ? `Active folder ${activeFolder.name}` : 'Select or create folder'
+              activeFolder
+                ? `Destination folder ${activeFolder.name}. Tap to change.`
+                : 'Select destination folder'
             }
             style={{
               backgroundColor: activeFolder
                 ? isRefundMode
-                  ? 'rgba(239, 68, 68, 0.9)'
-                  : 'rgba(16, 185, 129, 0.9)'
+                  ? 'rgba(239, 68, 68, 0.92)'
+                  : 'rgba(16, 185, 129, 0.92)'
                 : 'rgba(11, 15, 20, 0.78)',
               borderColor: activeFolder
                 ? isRefundMode
@@ -921,7 +924,7 @@ export default function LiveScannerScreen() {
                   : '#6EE7B7'
                 : 'rgba(148, 163, 184, 0.45)',
             }}
-            className="flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-full border max-w-[210px]"
+            className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-full border max-w-[240px] active:opacity-85"
           >
             <MaterialIcons
               name={activeFolder ? 'folder-open' : 'folder'}
@@ -935,70 +938,32 @@ export default function LiveScannerScreen() {
               }}
               className="font-semibold text-[12px] leading-[15px]"
             >
-              {activeFolder ? `${activeFolder.name}` : 'No folder'}
+              {activeFolder ? activeFolder.name : 'Folder'}
             </Text>
-            {activeFolder ? (
-              <Pressable
-                onPress={(e) => {
-                  e.stopPropagation();
-                  setActiveFolder(activeListType, null);
-                  resetScannerRuntimeGuards();
-                }}
-                hitSlop={8}
-                accessibilityLabel="Clear active folder"
-              >
-                <MaterialIcons
-                  name="close"
-                  size={14}
-                  color={isRefundMode ? '#FFFFFF' : '#002113'}
-                />
-              </Pressable>
-            ) : null}
-          </Pressable>
-
-          <Pressable
-            onPress={() => setFolderModalOpen(true)}
-            accessibilityLabel="Create new folder"
-            style={{
-              backgroundColor: isRefundMode ? '#EF4444' : '#10B981',
-            }}
-            className="w-7 h-7 rounded-full items-center justify-center active:opacity-85"
-          >
             <MaterialIcons
-              name="add"
-              size={18}
-              color={isRefundMode ? '#FFFFFF' : '#002113'}
+              name="keyboard-arrow-down"
+              size={15}
+              color={activeFolder ? (isRefundMode ? '#FFFFFF' : '#002113') : '#CBD5E1'}
             />
           </Pressable>
 
-          {activeFolder ? (
-            <Pressable
-              onPress={() => {
-                void toggleFolderAnyCourier(activeFolder.id).then(() => {
-                  resetScannerRuntimeGuards();
-                });
-              }}
-              accessibilityLabel="Toggle any courier rapid scanning"
+          {activeFolder && isAnyCourierFolder ? (
+            <View
               style={{
-                backgroundColor: isAnyCourierFolder
-                  ? 'rgba(16, 185, 129, 0.92)'
-                  : 'rgba(11, 15, 20, 0.80)',
-                borderColor: isAnyCourierFolder ? '#6EE7B7' : 'rgba(148, 163, 184, 0.5)',
+                backgroundColor: 'rgba(11, 15, 20, 0.78)',
+                borderColor: isRefundMode ? 'rgba(239, 68, 68, 0.6)' : 'rgba(16, 185, 129, 0.6)',
               }}
               className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-full border"
             >
               <MaterialIcons
-                name={isAnyCourierFolder ? 'all-inclusive' : 'lock'}
-                size={13}
-                color={isAnyCourierFolder ? '#002113' : '#F8FAFC'}
+                name="all-inclusive"
+                size={12}
+                color={isRefundMode ? '#FCA5A5' : '#6EE7B7'}
               />
-              <Text
-                style={{ color: isAnyCourierFolder ? '#002113' : '#F8FAFC' }}
-                className="font-semibold text-[11px] leading-[14px]"
-              >
-                {isAnyCourierFolder ? 'Any Courier' : 'Courier Lock'}
+              <Text className="font-semibold text-[10.5px] leading-[13px] text-dark-on-surface">
+                Any Courier
               </Text>
-            </Pressable>
+            </View>
           ) : null}
         </View>
 
@@ -1431,26 +1396,35 @@ export default function LiveScannerScreen() {
         </View>
       </View>
 
-      <FolderModal
+      <FolderPickerPopup
         visible={folderModalOpen}
-        mode="create"
+        title="Destination Folder"
+        subtitle={
+          isRefundMode
+            ? 'Save Refund/Cancel scans into a folder'
+            : 'Save scanned waybills into a folder'
+        }
         listType={activeListType}
-        existingFolders={listFolders}
-        activeFolderId={activeFolderId}
+        folders={listFolders}
+        selectedFolderId={activeFolderId}
         folderCounts={folderCounts}
-        showQuickSelect={true}
+        showAnyCourierToggle={true}
         onClose={() => setFolderModalOpen(false)}
-        onSelectFolder={(folderId) => {
+        onSelect={(folderId) => {
           setActiveFolder(activeListType, folderId);
           resetScannerRuntimeGuards();
         }}
-        onCreate={async (name, anyCourier) => {
+        onCreateFolder={async (name, anyCourier) => {
           const created = await createFolder(name, activeListType, {
             anyCourier,
             setActive: true,
           });
           resetScannerRuntimeGuards();
           return created;
+        }}
+        onToggleAnyCourier={async (folderId) => {
+          await toggleFolderAnyCourier(folderId);
+          resetScannerRuntimeGuards();
         }}
       />
     </SafeAreaView>
