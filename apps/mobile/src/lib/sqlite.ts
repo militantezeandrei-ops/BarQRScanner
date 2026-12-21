@@ -3,6 +3,7 @@ import type {
   BarcodeFormat,
   BatchRecord,
   CourierCode,
+  FolderRecord,
   ParcelListType,
   ParcelRecord,
   ParcelStatus,
@@ -73,6 +74,16 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         synced INTEGER NOT NULL DEFAULT 0
       );
 
+      CREATE TABLE IF NOT EXISTS folders (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        list_type TEXT NOT NULL DEFAULT 'normal',
+        any_courier INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_folders_list_type ON folders(list_type, created_at DESC);
+
       CREATE TABLE IF NOT EXISTS parcels (
         id TEXT PRIMARY KEY NOT NULL,
         tracking_number TEXT NOT NULL,
@@ -81,6 +92,8 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         barcode_format TEXT NOT NULL DEFAULT 'CODE-128',
         status TEXT NOT NULL DEFAULT 'verified',
         list_type TEXT NOT NULL DEFAULT 'normal',
+        folder_id TEXT,
+        folder_name TEXT,
         batch_id TEXT NOT NULL,
         batch_code TEXT NOT NULL,
         staff_id TEXT NOT NULL,
@@ -146,6 +159,20 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
       `);
     }
 
+    if (userVersion < 4) {
+      const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(parcels);');
+      if (!cols.some((c) => c.name === 'folder_id')) {
+        await db.execAsync('ALTER TABLE parcels ADD COLUMN folder_id TEXT;');
+      }
+      if (!cols.some((c) => c.name === 'folder_name')) {
+        await db.execAsync('ALTER TABLE parcels ADD COLUMN folder_name TEXT;');
+      }
+      await db.execAsync(`
+        CREATE INDEX IF NOT EXISTS idx_parcels_folder ON parcels(folder_id, scanned_at DESC);
+        PRAGMA user_version = 4;
+      `);
+    }
+
     dbInstance = db;
     return db;
   })();
@@ -176,6 +203,16 @@ function mapBatchRow(row: Record<string, unknown>): BatchRecord {
   };
 }
 
+function mapFolderRow(row: Record<string, unknown>): FolderRecord {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    listType: row.list_type === 'refund' ? 'refund' : 'normal',
+    anyCourier: Number(row.any_courier ?? 1) !== 0,
+    createdAt: String(row.created_at),
+  };
+}
+
 function mapParcelRow(row: Record<string, unknown>): ParcelRecord {
   return {
     id: String(row.id),
@@ -185,6 +222,8 @@ function mapParcelRow(row: Record<string, unknown>): ParcelRecord {
     barcodeFormat: (row.barcode_format as BarcodeFormat) ?? 'CODE-128',
     status: row.status as ParcelStatus,
     listType: row.list_type === 'refund' ? 'refund' : 'normal',
+    folderId: row.folder_id ? String(row.folder_id) : null,
+    folderName: row.folder_name ? String(row.folder_name) : null,
     batchId: String(row.batch_id),
     batchCode: String(row.batch_code),
     staffId: String(row.staff_id),
@@ -288,10 +327,77 @@ export async function closeBatchById(batchId: string): Promise<void> {
   );
 }
 
+// --- Folder Queries ---
+export async function listFolders(): Promise<FolderRecord[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<Record<string, unknown>>(
+    `SELECT * FROM folders ORDER BY created_at DESC`
+  );
+  return rows.map(mapFolderRow);
+}
+
+export async function insertFolder(folder: FolderRecord): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `INSERT INTO folders (id, name, list_type, any_courier, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+    [
+      folder.id,
+      folder.name,
+      folder.listType,
+      folder.anyCourier ? 1 : 0,
+      folder.createdAt,
+    ]
+  );
+}
+
+export async function renameFolderById(id: string, name: string): Promise<void> {
+  const db = await getDatabase();
+  await runSerializedTransaction(db, async () => {
+    await db.runAsync(`UPDATE folders SET name = ? WHERE id = ?`, [name, id]);
+    await db.runAsync(`UPDATE parcels SET folder_name = ? WHERE folder_id = ?`, [name, id]);
+  });
+}
+
+export async function updateFolderAnyCourierById(
+  id: string,
+  anyCourier: boolean
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(`UPDATE folders SET any_courier = ? WHERE id = ?`, [
+    anyCourier ? 1 : 0,
+    id,
+  ]);
+}
+
+export async function deleteFolderById(id: string): Promise<void> {
+  const db = await getDatabase();
+  await runSerializedTransaction(db, async () => {
+    await db.runAsync(
+      `UPDATE parcels SET folder_id = NULL, folder_name = NULL WHERE folder_id = ?`,
+      [id]
+    );
+    await db.runAsync(`DELETE FROM folders WHERE id = ?`, [id]);
+  });
+}
+
+export async function updateParcelFolder(
+  id: string,
+  folderId: string | null,
+  folderName: string | null
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `UPDATE parcels SET folder_id = ?, folder_name = ?, sync_status = 'pending' WHERE id = ?`,
+    [folderId, folderName, id]
+  );
+}
+
 // --- Parcel Queries ---
 export async function listParcels(options?: {
   courier?: CourierCode | 'ALL';
   listType?: ParcelListType | 'ALL';
+  folderId?: string;
   search?: string;
   batchId?: string;
   limit?: number;
@@ -308,14 +414,20 @@ export async function listParcels(options?: {
     where.push('list_type = ?');
     params.push(options.listType);
   }
+  if (options?.folderId) {
+    where.push('folder_id = ?');
+    params.push(options.folderId);
+  }
   if (options?.batchId) {
     where.push('batch_id = ?');
     params.push(options.batchId);
   }
   if (options?.search && options.search.trim().length > 0) {
-    where.push('(tracking_number LIKE ? OR batch_code LIKE ? OR courier LIKE ?)');
+    where.push(
+      '(tracking_number LIKE ? OR batch_code LIKE ? OR courier LIKE ? OR COALESCE(folder_name, \'\') LIKE ?)'
+    );
     const q = `%${options.search.trim()}%`;
-    params.push(q, q, q);
+    params.push(q, q, q, q);
   }
 
   const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
@@ -360,11 +472,12 @@ export async function insertParcelWithSync(
     await db.runAsync(
       `INSERT INTO parcels (
         id, tracking_number, courier, service_level, barcode_format, status, list_type,
+        folder_id, folder_name,
         batch_id, batch_code, staff_id, staff_name, staff_code, scanned_at,
         local_image_uri, remote_image_path, remote_image_url, image_filename,
         image_size_bytes, image_width, image_height, sync_status,
         duplicate_of_id, duplicate_original_time, duplicate_original_staff
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         parcel.id,
         parcel.trackingNumber,
@@ -373,6 +486,8 @@ export async function insertParcelWithSync(
         parcel.barcodeFormat,
         parcel.status,
         parcel.listType ?? 'normal',
+        parcel.folderId ?? null,
+        parcel.folderName ?? null,
         parcel.batchId,
         parcel.batchCode,
         parcel.staffId,
@@ -434,7 +549,7 @@ export async function updateParcelListType(
 ): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
-    `UPDATE parcels SET list_type = ?, sync_status = 'pending' WHERE id = ?`,
+    `UPDATE parcels SET list_type = ?, folder_id = NULL, folder_name = NULL, sync_status = 'pending' WHERE id = ?`,
     [listType, id]
   );
 }
@@ -500,6 +615,7 @@ export async function clearAllLocalData(): Promise<void> {
   await db.execAsync(`
     DELETE FROM sync_queue;
     DELETE FROM parcels;
+    DELETE FROM folders;
     DELETE FROM batches;
   `);
 }

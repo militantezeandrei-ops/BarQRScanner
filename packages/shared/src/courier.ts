@@ -463,6 +463,145 @@ export function validateScanForSelectedCourier(
   };
 }
 
+export function normalizeFolderName(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').slice(0, 40).trim();
+}
+
+/**
+ * Validates a scanned barcode/QR in Any-Courier Rapid Scan mode (inside folders).
+ * - Accepts any of the 9 PH couriers immediately with mismatch: false so rapid
+ *   scanning keeps every parcel inside the active folder without auto-sorting.
+ * - Also accepts surviving non-link barcodes (e.g. Order IDs) under fallbackCourier
+ *   while still rejecting URLs/links, phone numbers, and short routing/sort codes.
+ */
+export function validateScanForAnyCourier(
+  rawValue: string,
+  fallbackCourier: CourierCode = 'Drop Off'
+): SelectedCourierValidationResult {
+  const trimmed = rawValue.trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      normalizedCode: '',
+      courier: null,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: false,
+      reason: 'Empty code',
+    };
+  }
+
+  if (/\s/.test(trimmed)) {
+    return {
+      valid: false,
+      normalizedCode: trimmed.toUpperCase(),
+      courier: null,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: false,
+      reason: 'Contains whitespace',
+    };
+  }
+
+  const lower = trimmed.toLowerCase();
+  if (
+    REJECTED_PREFIXES.some((prefix) => lower.startsWith(prefix)) ||
+    trimmed.includes('://') ||
+    REJECTED_CHARS_REGEX.test(trimmed) ||
+    DOMAIN_TLD_REGEX.test(trimmed)
+  ) {
+    return {
+      valid: false,
+      normalizedCode: trimmed.toUpperCase(),
+      courier: null,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: false,
+      reason: 'Links excluded',
+    };
+  }
+
+  const code = trimmed.toUpperCase();
+
+  if (
+    code.length < 8 ||
+    code.length > 30 ||
+    !/^[A-Z0-9-]+$/.test(code) ||
+    code.startsWith('-') ||
+    code.endsWith('-') ||
+    code.includes('--')
+  ) {
+    return {
+      valid: false,
+      normalizedCode: code,
+      courier: null,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: false,
+      reason: 'Invalid barcode format',
+    };
+  }
+
+  if (PH_PHONE_REGEX.test(code)) {
+    return {
+      valid: false,
+      normalizedCode: code,
+      courier: null,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: false,
+      reason: 'Phone numbers excluded',
+    };
+  }
+
+  for (const entry of PH_COURIER_PATTERNS) {
+    if (entry.patterns.some((regex) => regex.test(code))) {
+      return {
+        valid: true,
+        normalizedCode: code,
+        courier: entry.courier,
+        detectedCourier: entry.courier,
+        mismatch: false,
+        isFallbackCode: false,
+      };
+    }
+  }
+
+  if (SHORT_SORT_CODE_REGEX.test(code)) {
+    return {
+      valid: false,
+      normalizedCode: code,
+      courier: null,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: false,
+      reason: 'Sort code excluded',
+    };
+  }
+
+  const strippedLen = code.replace(/-/g, '').length;
+  if (strippedLen >= 8 && /(?:.*\d){4,}/.test(code)) {
+    return {
+      valid: true,
+      normalizedCode: code,
+      courier: fallbackCourier,
+      detectedCourier: null,
+      mismatch: false,
+      isFallbackCode: true,
+    };
+  }
+
+  return {
+    valid: false,
+    normalizedCode: code,
+    courier: null,
+    detectedCourier: null,
+    mismatch: false,
+    isFallbackCode: false,
+    reason: 'Invalid barcode format',
+  };
+}
+
 export function detectCourierFromTracking(rawTracking: string): {
   courier: CourierCode;
   serviceLevel: string;
@@ -492,12 +631,16 @@ export function formatDateFolder(isoDate: string): string {
 export function buildOrganizedImagePath(
   trackingNumber: string,
   courier: CourierCode,
-  isoDate: string
+  isoDate: string,
+  folderName?: string | null
 ): { folderPath: string; filename: string; fullRelativePath: string } {
   const dateFolder = formatDateFolder(isoDate);
   const safeTracking = sanitizeFilenameSegment(trackingNumber);
   const filename = `${safeTracking}.jpg`;
-  const folderSlug = COURIER_FOLDER_SLUG[courier];
+  const trimmedFolder = folderName?.trim();
+  const folderSlug = trimmedFolder
+    ? sanitizeFilenameSegment(trimmedFolder)
+    : COURIER_FOLDER_SLUG[courier];
   const folderPath = `${dateFolder}/${folderSlug}`;
   return {
     folderPath,

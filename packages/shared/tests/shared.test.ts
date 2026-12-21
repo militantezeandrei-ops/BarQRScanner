@@ -17,8 +17,10 @@ import {
   groupParcelsByDate,
   isFallbackSymbologyAllowed,
   mapParcelsToCsvRows,
+  normalizeFolderName,
   sanitizeFilenameSegment,
   validateAndDetectPhCourier,
+  validateScanForAnyCourier,
   validateScanForSelectedCourier,
   type ParcelRecord,
 } from '../src';
@@ -237,6 +239,65 @@ describe('validateScanForSelectedCourier', () => {
   });
 });
 
+describe('validateScanForAnyCourier and folder helpers', () => {
+  it('accepts any PH courier without mismatch in any-courier rapid scan mode', () => {
+    const cases: Array<[string, string]> = [
+      ['SPEPH061234567890', 'SPX/Shopee'],
+      ['LEXPH0123456789', 'LEX/Lazada'],
+      ['781234567890', 'J&T Express'],
+      ['P123456789012', 'Flash Express'],
+      ['NVPH1234567890', 'Ninja Van'],
+      ['XDE12345678', 'XDE'],
+      ['YT123456789012', 'YTO Express'],
+      ['200123456789', 'J&T Cargo'],
+      ['DOP12345678', 'Drop Off'],
+    ];
+    for (const [code, expectedCourier] of cases) {
+      const res = validateScanForAnyCourier(code, 'Drop Off');
+      assert.equal(res.valid, true, `Expected ${code} to be valid`);
+      assert.equal(res.courier, expectedCourier);
+      assert.equal(res.detectedCourier, expectedCourier);
+      assert.equal(res.mismatch, false);
+      assert.equal(res.isFallbackCode, false);
+    }
+  });
+
+  it('accepts surviving non-link fallback barcodes under fallback courier in any-courier mode', () => {
+    const orderId = validateScanForAnyCourier('2612204PNYXKJB', 'SPX/Shopee');
+    assert.equal(orderId.valid, true);
+    assert.equal(orderId.courier, 'SPX/Shopee');
+    assert.equal(orderId.detectedCourier, null);
+    assert.equal(orderId.mismatch, false);
+    assert.equal(orderId.isFallbackCode, true);
+  });
+
+  it('rejects URLs, phone numbers, short sort codes, and pure letters in any-courier mode', () => {
+    const rejected = [
+      'https://shopee.ph/order/123456',
+      'www.lazada.com.ph',
+      '09171234567',
+      '639171234567',
+      'H-PNC-A5',
+      'MNL-01-A',
+      'ABCDEFGH',
+      'SHORT12',
+    ];
+    for (const value of rejected) {
+      const res = validateScanForAnyCourier(value, 'Drop Off');
+      assert.equal(res.valid, false, `Expected "${value}" to be rejected`);
+      assert.equal(res.courier, null);
+      assert.equal(res.mismatch, false);
+    }
+  });
+
+  it('normalizes folder names by trimming, collapsing spaces, and capping at 40 chars', () => {
+    assert.equal(normalizeFolderName('   Morning   RTS   Batch  '), 'Morning RTS Batch');
+    assert.equal(normalizeFolderName('   '), '');
+    const longName = 'A'.repeat(60);
+    assert.equal(normalizeFolderName(longName).length, 40);
+  });
+});
+
 describe('path and formatting helpers', () => {
   it('sanitizes filename segments', () => {
     assert.equal(sanitizeFilenameSegment('  SPEPH/06:12*3  '), 'SPEPH_06_12_3');
@@ -286,6 +347,11 @@ describe('path and formatting helpers', () => {
       folderPath: `${expectedDate}/JnT-Cargo`,
       filename: '200123456789.jpg',
       fullRelativePath: `${expectedDate}/JnT-Cargo/200123456789.jpg`,
+    });
+    assert.deepEqual(buildOrganizedImagePath('SPEPH061234567890', 'SPX/Shopee', iso, 'RTS Batch 1'), {
+      folderPath: `${expectedDate}/RTS_Batch_1`,
+      filename: 'SPEPH061234567890.jpg',
+      fullRelativePath: `${expectedDate}/RTS_Batch_1/SPEPH061234567890.jpg`,
     });
   });
 
@@ -380,6 +446,8 @@ describe('CSV export helpers', () => {
       barcodeFormat: 'QR_CODE',
       status: 'duplicate',
       listType: 'refund',
+      folderId: 'fld-1',
+      folderName: 'Refund Bin A',
       batchId: 'batch-1',
       batchCode: '#2026-12-18',
       staffId: 'personal-device',
@@ -404,6 +472,7 @@ describe('CSV export helpers', () => {
         tracking_number: '781234567890',
         courier: 'J&T Express',
         list_type: 'refund',
+        folder: 'Refund Bin A',
         barcode_format: 'QR_CODE',
         scan_date: formatDateFolder('2026-12-18T10:20:00.000Z'),
         scan_time: formatTimeHms('2026-12-18T10:20:00.000Z'),
@@ -413,6 +482,7 @@ describe('CSV export helpers', () => {
         tracking_number: 'SPEPH061234567890',
         courier: 'SPX/Shopee',
         list_type: 'normal',
+        folder: '',
         barcode_format: 'CODE-128',
         scan_date: formatDateFolder('2026-12-18T10:15:00.000Z'),
         scan_time: formatTimeHms('2026-12-18T10:15:00.000Z'),
@@ -431,8 +501,8 @@ describe('CSV export helpers', () => {
 
     assert.equal(lines.length, 3);
     assert.equal(lines[0], CSV_COLUMNS.join(','));
-    assert.equal(lines[1], `781234567890,J&T Express,refund,QR_CODE,${date2},${time2},duplicate`);
-    assert.equal(lines[2], `SPEPH061234567890,SPX/Shopee,normal,CODE-128,${date1},${time1},verified`);
+    assert.equal(lines[1], `781234567890,J&T Express,refund,Refund Bin A,QR_CODE,${date2},${time2},duplicate`);
+    assert.equal(lines[2], `SPEPH061234567890,SPX/Shopee,normal,,CODE-128,${date1},${time1},verified`);
   });
 });
 

@@ -6,25 +6,34 @@ import {
   buildOrganizedImagePath,
   CourierCode,
   COURIERS,
+  FolderRecord,
   formatDateFolder,
   formatTimeHms,
+  normalizeFolderName,
   ParcelListType,
   ParcelRecord,
   ScannerSettings,
+  validateScanForAnyCourier,
   validateScanForSelectedCourier,
 } from '@scantrack/shared';
 import {
   clearAllLocalData,
   closeBatchById,
   createBatch,
+  deleteFolderById,
   deleteParcelById,
   enqueueSyncItem,
   findDuplicateTracking,
   getActiveBatch,
   getDatabase,
+  insertFolder,
   insertParcelWithSync,
   listBatches,
+  listFolders,
   listParcels,
+  renameFolderById,
+  updateFolderAnyCourierById,
+  updateParcelFolder,
   updateParcelListType,
   updateParcelLocalPhoto,
   updateParcelOrganization,
@@ -46,6 +55,7 @@ export interface ParcelDisplayMeta {
   timeHms: string;
   trackingLower: string;
   courierLower: string;
+  folderLower: string;
 }
 
 export interface LastScanFeedback {
@@ -63,6 +73,7 @@ interface ParcelCounts {
   verifiedRefundCount: number;
   normalCourierCounts: Record<CourierCode, number>;
   refundCourierCounts: Record<CourierCode, number>;
+  folderCounts: Record<string, number>;
 }
 
 function createEmptyCourierCounts(): Record<CourierCode, number> {
@@ -86,6 +97,7 @@ export function getParcelDisplayMeta(parcel: ParcelRecord): ParcelDisplayMeta {
     timeHms: formatTimeHms(parcel.scannedAt),
     trackingLower: parcel.trackingNumber.toLowerCase(),
     courierLower: parcel.courier.toLowerCase(),
+    folderLower: (parcel.folderName ?? '').toLowerCase(),
   };
   parcelDisplayCache.set(parcel, meta);
   return meta;
@@ -101,6 +113,7 @@ function rebuildIndexes(parcels: ParcelRecord[]): ParcelCounts {
   let verifiedRefundCount = 0;
   const normalCourierCounts = createEmptyCourierCounts();
   const refundCourierCounts = createEmptyCourierCounts();
+  const folderCounts: Record<string, number> = {};
 
   for (const parcel of parcels) {
     parcelByIdIndex.set(parcel.id, parcel);
@@ -109,6 +122,9 @@ function rebuildIndexes(parcels: ParcelRecord[]): ParcelCounts {
       refundCount += 1;
     } else {
       normalCount += 1;
+    }
+    if (parcel.folderId) {
+      folderCounts[parcel.folderId] = (folderCounts[parcel.folderId] ?? 0) + 1;
     }
 
     if (parcel.status === 'verified') {
@@ -136,6 +152,7 @@ function rebuildIndexes(parcels: ParcelRecord[]): ParcelCounts {
     verifiedRefundCount,
     normalCourierCounts,
     refundCourierCounts,
+    folderCounts,
   };
 }
 
@@ -158,6 +175,10 @@ interface ScannerState {
   parcels: ParcelRecord[];
   batches: BatchRecord[];
   activeBatch: BatchRecord | null;
+  folders: FolderRecord[];
+  activeNormalFolderId: string | null;
+  activeRefundFolderId: string | null;
+  folderCounts: Record<string, number>;
   totalCount: number;
   normalCount: number;
   refundCount: number;
@@ -176,6 +197,17 @@ interface ScannerState {
   isHydrated: boolean;
 
   getParcelById: (id: string) => ParcelRecord | null;
+  getActiveFolder: (listType?: ParcelListType) => FolderRecord | null;
+  setActiveFolder: (listType: ParcelListType, folderId: string | null) => void;
+  createFolder: (
+    name: string,
+    listType: ParcelListType,
+    options?: { anyCourier?: boolean; setActive?: boolean }
+  ) => Promise<FolderRecord>;
+  renameFolder: (id: string, nextName: string) => Promise<void>;
+  toggleFolderAnyCourier: (id: string) => Promise<void>;
+  deleteFolder: (id: string) => Promise<void>;
+  assignParcelFolder: (parcelId: string, folderId: string | null) => Promise<void>;
   hydrate: () => Promise<void>;
   refreshData: () => Promise<void>;
   togglePause: () => void;
@@ -194,6 +226,7 @@ interface ScannerState {
     trackingNumber: string;
     barcodeFormat: BarcodeFormat;
     courierOverride?: CourierCode;
+    anyCourierMode?: boolean;
   }) => Promise<LastScanFeedback | null>;
 
   attachLocalPhoto: (
@@ -216,6 +249,20 @@ interface ScannerState {
 
 const SETTINGS_STORAGE_KEY = 'scantrack_scanner_settings_v2';
 const SELECTED_COURIER_STORAGE_KEY = 'scantrack_selected_courier_v1';
+const ACTIVE_FOLDERS_STORAGE_KEY = 'scantrack_active_folders_v1';
+
+function persistActiveFolders(
+  activeNormalFolderId: string | null,
+  activeRefundFolderId: string | null
+): void {
+  AsyncStorage.setItem(
+    ACTIVE_FOLDERS_STORAGE_KEY,
+    JSON.stringify({
+      normal: activeNormalFolderId,
+      refund: activeRefundFolderId,
+    })
+  ).catch(() => {});
+}
 
 const DEFAULT_SETTINGS: ScannerSettings = {
   continuousAutoScan: true,
@@ -294,6 +341,10 @@ export const useScannerStore = create<ScannerState>((set, get) => {
     parcels: [],
     batches: [],
     activeBatch: null,
+    folders: [],
+    activeNormalFolderId: null,
+    activeRefundFolderId: null,
+    folderCounts: {},
     totalCount: 0,
     normalCount: 0,
     refundCount: 0,
@@ -313,6 +364,242 @@ export const useScannerStore = create<ScannerState>((set, get) => {
 
     getParcelById: (id) => parcelByIdIndex.get(id) ?? null,
 
+    getActiveFolder: (listType) => {
+      const targetList = listType ?? get().activeListType;
+      const id =
+        targetList === 'refund'
+          ? get().activeRefundFolderId
+          : get().activeNormalFolderId;
+      if (!id) return null;
+      return get().folders.find((f) => f.id === id && f.listType === targetList) ?? null;
+    },
+
+    setActiveFolder: (listType, folderId) => {
+      const { activeNormalFolderId, activeRefundFolderId, folders } = get();
+      const validId =
+        folderId && folders.some((f) => f.id === folderId && f.listType === listType)
+          ? folderId
+          : null;
+      const nextNormal = listType === 'normal' ? validId : activeNormalFolderId;
+      const nextRefund = listType === 'refund' ? validId : activeRefundFolderId;
+      set({
+        activeNormalFolderId: nextNormal,
+        activeRefundFolderId: nextRefund,
+      });
+      persistActiveFolders(nextNormal, nextRefund);
+    },
+
+    createFolder: async (name, listType, options) => {
+      const normalized = normalizeFolderName(name);
+      if (!normalized) {
+        throw new Error('Enter a folder name.');
+      }
+      const existing = get().folders.find(
+        (f) => f.listType === listType && f.name.toLowerCase() === normalized.toLowerCase()
+      );
+      const shouldSetActive = options?.setActive !== false;
+      if (existing) {
+        if (shouldSetActive) {
+          get().setActiveFolder(listType, existing.id);
+        }
+        return existing;
+      }
+
+      const folder: FolderRecord = {
+        id: `fld-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        name: normalized,
+        listType,
+        anyCourier: options?.anyCourier ?? true,
+        createdAt: new Date().toISOString(),
+      };
+      await insertFolder(folder);
+
+      const { activeNormalFolderId, activeRefundFolderId, folders, folderCounts } = get();
+      const nextNormal =
+        listType === 'normal' && shouldSetActive ? folder.id : activeNormalFolderId;
+      const nextRefund =
+        listType === 'refund' && shouldSetActive ? folder.id : activeRefundFolderId;
+      set({
+        folders: [folder, ...folders],
+        folderCounts: { ...folderCounts, [folder.id]: 0 },
+        activeNormalFolderId: nextNormal,
+        activeRefundFolderId: nextRefund,
+      });
+      if (shouldSetActive) {
+        persistActiveFolders(nextNormal, nextRefund);
+      }
+
+      useNotificationStore.getState().notify({
+        type: 'success',
+        title: `Folder Created`,
+        subtitle: `${folder.name}${listType === 'refund' ? ' · Refund/Cancel' : ' · Scans'}`,
+        badge: 'DIR',
+      });
+      return folder;
+    },
+
+    renameFolder: async (id, nextName) => {
+      const normalized = normalizeFolderName(nextName);
+      if (!normalized) {
+        throw new Error('Enter a folder name.');
+      }
+      const target = get().folders.find((f) => f.id === id);
+      if (!target || target.name === normalized) return;
+
+      await renameFolderById(id, normalized);
+
+      const nextFolders = get().folders.map((f) =>
+        f.id === id ? { ...f, name: normalized } : f
+      );
+      const nextParcels = get().parcels.map((p) => {
+        if (p.folderId !== id) return p;
+        const updated = { ...p, folderName: normalized };
+        parcelByIdIndex.set(updated.id, updated);
+        const trackingKey = updated.trackingNumber.trim();
+        if (trackingIndex.get(trackingKey)?.id === updated.id) {
+          trackingIndex.set(trackingKey, updated);
+        }
+        return updated;
+      });
+      set({
+        folders: nextFolders,
+        parcels: nextParcels,
+      });
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: 'Folder Renamed',
+        subtitle: normalized,
+        badge: 'DIR',
+      });
+    },
+
+    toggleFolderAnyCourier: async (id) => {
+      const target = get().folders.find((f) => f.id === id);
+      if (!target) return;
+      const nextVal = !target.anyCourier;
+      await updateFolderAnyCourierById(id, nextVal);
+      set((s) => ({
+        folders: s.folders.map((f) => (f.id === id ? { ...f, anyCourier: nextVal } : f)),
+      }));
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: nextVal ? 'Any Courier Enabled' : 'Courier Lock Enabled',
+        subtitle: target.name,
+        badge: nextVal ? 'ANY' : 'LOCK',
+      });
+    },
+
+    deleteFolder: async (id) => {
+      const target = get().folders.find((f) => f.id === id);
+      if (!target) return;
+      await deleteFolderById(id);
+
+      const {
+        folders,
+        parcels,
+        folderCounts,
+        activeNormalFolderId,
+        activeRefundFolderId,
+      } = get();
+      const nextCounts = { ...folderCounts };
+      delete nextCounts[id];
+      const nextNormal = activeNormalFolderId === id ? null : activeNormalFolderId;
+      const nextRefund = activeRefundFolderId === id ? null : activeRefundFolderId;
+      const nextParcels = parcels.map((p) => {
+        if (p.folderId !== id) return p;
+        const updated = { ...p, folderId: null, folderName: null };
+        parcelByIdIndex.set(updated.id, updated);
+        const trackingKey = updated.trackingNumber.trim();
+        if (trackingIndex.get(trackingKey)?.id === updated.id) {
+          trackingIndex.set(trackingKey, updated);
+        }
+        return updated;
+      });
+      set({
+        folders: folders.filter((f) => f.id !== id),
+        parcels: nextParcels,
+        folderCounts: nextCounts,
+        activeNormalFolderId: nextNormal,
+        activeRefundFolderId: nextRefund,
+      });
+      persistActiveFolders(nextNormal, nextRefund);
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: 'Folder Deleted',
+        subtitle: `${target.name} · Scans kept unfiled`,
+        badge: 'DIR',
+      });
+    },
+
+    assignParcelFolder: async (parcelId, folderId) => {
+      const parcel = parcelByIdIndex.get(parcelId) ?? get().parcels.find((p) => p.id === parcelId);
+      if (!parcel) return;
+      const targetList = parcel.listType ?? 'normal';
+      const targetFolder = folderId
+        ? get().folders.find((f) => f.id === folderId && f.listType === targetList) ?? null
+        : null;
+      const nextFolderId = targetFolder?.id ?? null;
+      const nextFolderName = targetFolder?.name ?? null;
+      const prevFolderId = parcel.folderId ?? null;
+      if (prevFolderId === nextFolderId) return;
+
+      await updateParcelFolder(parcelId, nextFolderId, nextFolderName);
+      const nowIso = new Date().toISOString();
+      await enqueueSyncItem({
+        id: `sq-${parcelId}`,
+        parcelId,
+        trackingNumber: parcel.trackingNumber,
+        operation: 'upsert_parcel',
+        payloadJson: JSON.stringify({
+          parcelId,
+          trackingNumber: parcel.trackingNumber,
+          folderId: nextFolderId,
+          folderName: nextFolderName,
+        }),
+        status: 'queued',
+        retryCount: 0,
+        lastError: null,
+        sizeBytes: 256,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      const updated: ParcelRecord = {
+        ...parcel,
+        folderId: nextFolderId,
+        folderName: nextFolderName,
+        syncStatus: 'pending',
+      };
+      parcelByIdIndex.set(parcelId, updated);
+      const trackingKey = updated.trackingNumber.trim();
+      if (trackingIndex.get(trackingKey)?.id === parcelId) {
+        trackingIndex.set(trackingKey, updated);
+      }
+
+      set((s) => {
+        const nextCounts = { ...s.folderCounts };
+        if (prevFolderId) {
+          nextCounts[prevFolderId] = Math.max(0, (nextCounts[prevFolderId] ?? 0) - 1);
+        }
+        if (nextFolderId) {
+          nextCounts[nextFolderId] = (nextCounts[nextFolderId] ?? 0) + 1;
+        }
+        return {
+          parcels: s.parcels.map((p) => (p.id === parcelId ? updated : p)),
+          folderCounts: nextCounts,
+        };
+      });
+      useSyncStore.getState().recordEnqueuedItem(256);
+      triggerBackgroundSync();
+
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: nextFolderName ? `Moved to ${nextFolderName}` : 'Removed from Folder',
+        subtitle: parcel.trackingNumber,
+        badge: 'DIR',
+      });
+    },
+
     hydrate: async () => {
       if (!syncListenerRegistered) {
         syncListenerRegistered = true;
@@ -323,9 +610,10 @@ export const useScannerStore = create<ScannerState>((set, get) => {
 
       try {
         try {
-          const [saved, savedCourier] = await Promise.all([
+          const [saved, savedCourier, savedFolders] = await Promise.all([
             AsyncStorage.getItem(SETTINGS_STORAGE_KEY),
             AsyncStorage.getItem(SELECTED_COURIER_STORAGE_KEY),
+            AsyncStorage.getItem(ACTIVE_FOLDERS_STORAGE_KEY),
           ]);
           if (saved) {
             const parsed = JSON.parse(saved) as Partial<ScannerSettings>;
@@ -333,6 +621,16 @@ export const useScannerStore = create<ScannerState>((set, get) => {
           }
           if (savedCourier && (COURIERS as string[]).includes(savedCourier)) {
             set({ selectedScannerCourier: savedCourier as CourierCode });
+          }
+          if (savedFolders) {
+            const parsedFolders = JSON.parse(savedFolders) as {
+              normal?: string | null;
+              refund?: string | null;
+            };
+            set({
+              activeNormalFolderId: parsedFolders.normal ?? null,
+              activeRefundFolderId: parsedFolders.refund ?? null,
+            });
           }
         } catch {
           // Ignore corrupt or unreadable stored settings
@@ -352,13 +650,36 @@ export const useScannerStore = create<ScannerState>((set, get) => {
 
     refreshData: async () => {
       await getDatabase();
-      const [parcels, batches, activeBatch] = await Promise.all([
+      const [parcels, batches, activeBatch, folders] = await Promise.all([
         listParcels(),
         listBatches(),
         getActiveBatch(),
+        listFolders(),
       ]);
       const counts = rebuildIndexes(parcels);
-      set({ parcels, batches, activeBatch, ...counts });
+      const { activeNormalFolderId, activeRefundFolderId } = get();
+      const nextNormal =
+        activeNormalFolderId &&
+        folders.some((f) => f.id === activeNormalFolderId && f.listType === 'normal')
+          ? activeNormalFolderId
+          : null;
+      const nextRefund =
+        activeRefundFolderId &&
+        folders.some((f) => f.id === activeRefundFolderId && f.listType === 'refund')
+          ? activeRefundFolderId
+          : null;
+      if (nextNormal !== activeNormalFolderId || nextRefund !== activeRefundFolderId) {
+        persistActiveFolders(nextNormal, nextRefund);
+      }
+      set({
+        parcels,
+        batches,
+        activeBatch,
+        folders,
+        activeNormalFolderId: nextNormal,
+        activeRefundFolderId: nextRefund,
+        ...counts,
+      });
     },
 
     togglePause: () => set((s) => ({ isPaused: !s.isPaused })),
@@ -398,10 +719,14 @@ export const useScannerStore = create<ScannerState>((set, get) => {
     clearSelection: () => set({ selectedParcelIds: [] }),
     clearLastFeedback: () => set({ lastFeedback: null }),
 
-    processScan: async ({ trackingNumber, barcodeFormat, courierOverride }) => {
+    processScan: async ({ trackingNumber, barcodeFormat, courierOverride, anyCourierMode }) => {
       const { settings, selectedScannerCourier, activeListType } = get();
+      const activeFolder = get().getActiveFolder(activeListType);
+      const useAnyCourier = Boolean(anyCourierMode ?? activeFolder?.anyCourier);
       const targetCourier = courierOverride ?? selectedScannerCourier;
-      const match = validateScanForSelectedCourier(trackingNumber, targetCourier);
+      const match = useAnyCourier
+        ? validateScanForAnyCourier(trackingNumber, targetCourier)
+        : validateScanForSelectedCourier(trackingNumber, targetCourier);
       if (!match.valid || !match.courier) {
         return null;
       }
@@ -485,7 +810,8 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       const { filename, fullRelativePath } = buildOrganizedImagePath(
         cleanTracking,
         resolvedCourier,
-        nowIso
+        nowIso,
+        activeFolder?.name
       );
 
       const parcelId = `pcl-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -497,6 +823,8 @@ export const useScannerStore = create<ScannerState>((set, get) => {
         barcodeFormat,
         status: 'verified',
         listType: activeListType,
+        folderId: activeFolder?.id ?? null,
+        folderName: activeFolder?.name ?? null,
         batchId,
         batchCode,
         staffId: profile.id,
@@ -522,6 +850,8 @@ export const useScannerStore = create<ScannerState>((set, get) => {
           parcelId,
           trackingNumber: cleanTracking,
           listType: activeListType,
+          folderId: activeFolder?.id ?? null,
+          folderName: activeFolder?.name ?? null,
         }),
         status: 'queued' as const,
         retryCount: 0,
@@ -567,6 +897,12 @@ export const useScannerStore = create<ScannerState>((set, get) => {
               [resolvedCourier]: (s.refundCourierCounts[resolvedCourier] ?? 0) + 1,
             }
           : s.refundCourierCounts,
+        folderCounts: activeFolder
+          ? {
+              ...s.folderCounts,
+              [activeFolder.id]: (s.folderCounts[activeFolder.id] ?? 0) + 1,
+            }
+          : s.folderCounts,
         activeBatch:
           s.activeBatch && s.activeBatch.id === batchId
             ? { ...s.activeBatch, parcelCount: s.activeBatch.parcelCount + 1 }
@@ -581,7 +917,11 @@ export const useScannerStore = create<ScannerState>((set, get) => {
 
       useNotificationStore.getState().notify({
         type: 'success',
-        title: isRefund ? `Refund · ${resolvedCourier}` : resolvedCourier,
+        title: activeFolder
+          ? `${activeFolder.name} · ${resolvedCourier}`
+          : isRefund
+          ? `Refund · ${resolvedCourier}`
+          : resolvedCourier,
         subtitle: cleanTracking,
         badge: isRefund ? 'REF' : barcodeFormat === 'QR_CODE' ? 'QR' : 'BAR',
         actionRoute: `/parcel/${parcelId}`,
@@ -597,7 +937,8 @@ export const useScannerStore = create<ScannerState>((set, get) => {
         capturedPhotoPath,
         target.trackingNumber,
         target.courier,
-        target.scannedAt
+        target.scannedAt,
+        target.folderName
       );
 
       await updateParcelLocalPhoto(parcelId, {
@@ -682,7 +1023,13 @@ export const useScannerStore = create<ScannerState>((set, get) => {
         updatedAt: nowIso,
       });
 
-      const updated: ParcelRecord = { ...parcel, listType, syncStatus: 'pending' };
+      const updated: ParcelRecord = {
+        ...parcel,
+        listType,
+        folderId: null,
+        folderName: null,
+        syncStatus: 'pending',
+      };
       parcelByIdIndex.set(id, updated);
       const trackingKey = updated.trackingNumber.trim();
       if (trackingIndex.get(trackingKey)?.id === id) {
@@ -691,8 +1038,15 @@ export const useScannerStore = create<ScannerState>((set, get) => {
 
       const movingToRefund = listType === 'refund';
       const isVerified = parcel.status === 'verified';
+      const prevFolderId = parcel.folderId ?? null;
       set((s) => ({
         parcels: s.parcels.map((p) => (p.id === id ? updated : p)),
+        folderCounts: prevFolderId
+          ? {
+              ...s.folderCounts,
+              [prevFolderId]: Math.max(0, (s.folderCounts[prevFolderId] ?? 0) - 1),
+            }
+          : s.folderCounts,
         normalCount: Math.max(0, s.normalCount + (movingToRefund ? -1 : 1)),
         refundCount: Math.max(0, s.refundCount + (movingToRefund ? 1 : -1)),
         verifiedNormalCount: Math.max(
@@ -738,10 +1092,15 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       await clearAllLocalData();
       trackingIndex.clear();
       parcelByIdIndex.clear();
+      persistActiveFolders(null, null);
       set({
         parcels: [],
         batches: [],
         activeBatch: null,
+        folders: [],
+        activeNormalFolderId: null,
+        activeRefundFolderId: null,
+        folderCounts: {},
         totalCount: 0,
         normalCount: 0,
         refundCount: 0,
@@ -888,6 +1247,13 @@ export const useScannerStore = create<ScannerState>((set, get) => {
                 [target.courier]: Math.max(0, (s.refundCourierCounts[target.courier] ?? 0) - 1),
               }
             : s.refundCourierCounts,
+        folderCounts:
+          target && target.folderId
+            ? {
+                ...s.folderCounts,
+                [target.folderId]: Math.max(0, (s.folderCounts[target.folderId] ?? 0) - 1),
+              }
+            : s.folderCounts,
         activeBatch:
           target && s.activeBatch && s.activeBatch.id === target.batchId
             ? {
@@ -939,7 +1305,8 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       const { filename, fullRelativePath } = buildOrganizedImagePath(
         updates.trackingNumber,
         updates.courier,
-        scannedAt
+        scannedAt,
+        parcel?.folderName
       );
 
       let nextLocalImageUri: string | null | undefined = undefined;
@@ -949,7 +1316,8 @@ export const useScannerStore = create<ScannerState>((set, get) => {
             parcel.localImageUri,
             updates.trackingNumber,
             updates.courier,
-            scannedAt
+            scannedAt,
+            parcel?.folderName
           );
           nextLocalImageUri = moved.localUri;
         } catch {

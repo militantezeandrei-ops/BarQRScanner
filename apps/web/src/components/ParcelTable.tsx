@@ -35,6 +35,7 @@ export function ParcelTable({ parcels, onViewImage }: ParcelTableProps) {
   const [listType, setListType] = useState<ParcelListType>('normal');
   const [search, setSearch] = useState('');
   const [courier, setCourier] = useState<CourierCode | 'ALL'>('ALL');
+  const [selectedFolder, setSelectedFolder] = useState<string>('ALL');
   const [selectedDate, setSelectedDate] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'all' | 'verified' | 'duplicate'>('all');
   const [copied, setCopied] = useState(false);
@@ -60,6 +61,20 @@ export function ParcelTable({ parcels, onViewImage }: ParcelTableProps) {
     [parcels, listType]
   );
 
+  const availableFolders = useMemo(() => {
+    const names = new Set<string>();
+    for (const p of listParcels) {
+      if (p.folderName) names.add(p.folderName);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [listParcels]);
+
+  useEffect(() => {
+    if (selectedFolder !== 'ALL' && !availableFolders.includes(selectedFolder)) {
+      setSelectedFolder('ALL');
+    }
+  }, [availableFolders, selectedFolder]);
+
   const availableDates = useMemo(() => {
     const dates = new Set<string>();
     for (const p of listParcels) {
@@ -78,18 +93,20 @@ export function ParcelTable({ parcels, onViewImage }: ParcelTableProps) {
     const q = search.trim().toLowerCase();
     return listParcels.filter((p) => {
       if (courier !== 'ALL' && p.courier !== courier) return false;
+      if (selectedFolder !== 'ALL' && (p.folderName ?? '') !== selectedFolder) return false;
       if (selectedDate !== 'ALL' && formatDateFolder(p.scannedAt) !== selectedDate) return false;
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
       if (q) {
         return (
           p.trackingNumber.toLowerCase().includes(q) ||
           p.courier.toLowerCase().includes(q) ||
-          p.barcodeFormat.toLowerCase().includes(q)
+          p.barcodeFormat.toLowerCase().includes(q) ||
+          (p.folderName ?? '').toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [listParcels, courier, selectedDate, statusFilter, search]);
+  }, [listParcels, courier, selectedFolder, selectedDate, statusFilter, search]);
 
   const dateGroups = useMemo(() => groupParcelsByDate(filtered), [filtered]);
 
@@ -223,6 +240,22 @@ export function ParcelTable({ parcels, onViewImage }: ParcelTableProps) {
               );
             })}
 
+            {availableFolders.length > 0 ? (
+              <select
+                value={selectedFolder}
+                onChange={(e) => setSelectedFolder(e.target.value)}
+                className="px-3 py-1.5 rounded-full text-xs font-semibold bg-light-surface-container-low text-light-on-surface border border-light-outline-variant"
+                aria-label="Filter by folder"
+              >
+                <option value="ALL">All folders</option>
+                {availableFolders.map((folderName) => (
+                  <option key={folderName} value={folderName}>
+                    {folderName}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+
             <select
               value={selectedDate}
               onChange={(e) => setSelectedDate(e.target.value)}
@@ -333,7 +366,14 @@ export function ParcelTable({ parcels, onViewImage }: ParcelTableProps) {
                       </button>
                     </td>
                     <td className="py-2 px-4 font-mono text-xs font-semibold text-light-on-surface tabular-nums">
-                      {parcel.trackingNumber}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span>{parcel.trackingNumber}</span>
+                        {parcel.folderName ? (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-light-surface-container text-[10px] font-sans font-semibold text-light-on-surface-variant border border-light-outline-variant">
+                            {parcel.folderName}
+                          </span>
+                        ) : null}
+                      </div>
                     </td>
                     <td className="py-2 px-4">
                       {(() => {

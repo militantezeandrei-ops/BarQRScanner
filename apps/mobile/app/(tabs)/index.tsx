@@ -27,6 +27,7 @@ import {
   CourierCode,
   COURIER_COLORS,
   COURIERS,
+  FolderRecord,
   formatDateHeading,
   ParcelRecord,
   SyncStatus,
@@ -38,6 +39,7 @@ import {
 import { useSyncStore } from '../../src/store/useSyncStore';
 import { useNotificationStore } from '../../src/store/useNotificationStore';
 import { isSupabaseConfigured } from '../../src/lib/supabase';
+import { FolderModal } from '../../src/components/FolderModal';
 
 const FILTER_COURIERS: Array<CourierCode | 'ALL'> = ['ALL', ...COURIERS];
 const HEADER_HEIGHT = 32;
@@ -261,7 +263,30 @@ export default function ScansTableScreen() {
   const router = useRouter();
   const isFocused = useIsFocused();
   const activeListType = useScannerStore((s) => s.activeListType);
+  const folders = useScannerStore((s) => s.folders);
+  const folderCounts = useScannerStore((s) => s.folderCounts);
+  const activeNormalFolderId = useScannerStore((s) => s.activeNormalFolderId);
+  const activeRefundFolderId = useScannerStore((s) => s.activeRefundFolderId);
+  const setActiveFolder = useScannerStore((s) => s.setActiveFolder);
+  const createFolder = useScannerStore((s) => s.createFolder);
+  const renameFolder = useScannerStore((s) => s.renameFolder);
+  const toggleFolderAnyCourier = useScannerStore((s) => s.toggleFolderAnyCourier);
+  const deleteFolder = useScannerStore((s) => s.deleteFolder);
   const pendingCount = useSyncStore((s) => s.pendingCount);
+
+  const listFolders = useMemo(
+    () => folders.filter((f) => f.listType === activeListType),
+    [folders, activeListType]
+  );
+  const activeFolderId =
+    activeListType === 'refund' ? activeRefundFolderId : activeNormalFolderId;
+  const activeFolder = useMemo(
+    () => listFolders.find((f) => f.id === activeFolderId) ?? null,
+    [listFolders, activeFolderId]
+  );
+
+  const [folderModalMode, setFolderModalMode] = useState<'create' | 'manage' | null>(null);
+  const [managedFolder, setManagedFolder] = useState<FolderRecord | null>(null);
 
   // Focus-gated subscription: zero table re-renders while scanning on camera tab
   const lastParcelsRef = useRef<ParcelRecord[]>(useScannerStore.getState().parcels);
@@ -322,14 +347,16 @@ export default function ScansTableScreen() {
   }, [activeListType]);
 
   // Single-pass extraction using cached display metadata (zero per-row Date parsing)
-  const { listParcels, availableDates } = useMemo(() => {
+  const { listTotalCount, listParcels, availableDates } = useMemo(() => {
     const list: ParcelRecord[] = [];
     const dateSet = new Set<string>();
+    let totalInList = 0;
     for (const p of parcels) {
-      if ((p.listType ?? 'normal') === activeListType) {
-        list.push(p);
-        dateSet.add(getParcelDisplayMeta(p).dateKey);
-      }
+      if ((p.listType ?? 'normal') !== activeListType) continue;
+      totalInList += 1;
+      if (activeFolder && p.folderId !== activeFolder.id) continue;
+      list.push(p);
+      dateSet.add(getParcelDisplayMeta(p).dateKey);
     }
     // parcels are maintained DESC by scanned_at; keep order if unsorted edge case occurs
     const dates = Array.from(dateSet);
@@ -339,8 +366,8 @@ export default function ScansTableScreen() {
         break;
       }
     }
-    return { listParcels: list, availableDates: dates };
-  }, [parcels, activeListType]);
+    return { listTotalCount: totalInList, listParcels: list, availableDates: dates };
+  }, [parcels, activeListType, activeFolder]);
 
   useEffect(() => {
     if (selectedDate !== 'ALL' && !availableDates.includes(selectedDate)) {
@@ -366,7 +393,14 @@ export default function ScansTableScreen() {
       counts.set(p.courier, (counts.get(p.courier) ?? 0) + 1);
 
       if (effectiveCourier !== 'ALL' && p.courier !== effectiveCourier) continue;
-      if (q && !meta.trackingLower.includes(q) && !meta.courierLower.includes(q)) continue;
+      if (
+        q &&
+        !meta.trackingLower.includes(q) &&
+        !meta.courierLower.includes(q) &&
+        !meta.folderLower.includes(q)
+      ) {
+        continue;
+      }
 
       filtered.push(p);
       let bucket = groups.get(meta.dateKey);
@@ -392,11 +426,17 @@ export default function ScansTableScreen() {
         ? expandedDates[expandKey]
         : dateIndex === 0;
 
+      const heading = activeFolder
+        ? `📁 ${activeFolder.name} · ${dateHeading}`
+        : isRefundList
+        ? `Refund/Cancel · ${dateHeading}`
+        : dateHeading;
+
       items.push({
         kind: 'header',
-        id: `hdr-${activeListType}-${dateKey}`,
+        id: `hdr-${activeListType}-${activeFolder?.id ?? 'all'}-${dateKey}`,
         dateKey,
-        heading: isRefundList ? `Refund/Cancel · ${dateHeading}` : dateHeading,
+        heading,
         count: bucket.length,
         expanded: isExpanded,
         isRefundList,
@@ -437,6 +477,7 @@ export default function ScansTableScreen() {
     effectiveCourier,
     effectiveSearch,
     activeListType,
+    activeFolder,
     isRefundList,
     expandedDates,
   ]);
@@ -495,7 +536,7 @@ export default function ScansTableScreen() {
   }, []);
 
   const handleCopyCourierList = useCallback(async () => {
-    if (effectiveCourier === 'ALL' || filteredParcels.length === 0) return;
+    if ((effectiveCourier === 'ALL' && !activeFolder) || filteredParcels.length === 0) return;
     const text = filteredParcels.map((p) => p.trackingNumber).join('\n');
     await Clipboard.setStringAsync(text);
     setJustCopied(true);
@@ -504,13 +545,18 @@ export default function ScansTableScreen() {
       setJustCopied(false);
       copyTimerRef.current = null;
     }, 1800);
+    const scopeLabel = activeFolder
+      ? effectiveCourier !== 'ALL'
+        ? `${activeFolder.name} · ${effectiveCourier}`
+        : activeFolder.name
+      : `${effectiveCourier}${activeListType === 'refund' ? ' · Refund/Cancel' : ''}`;
     useNotificationStore.getState().notify({
       type: 'info',
       title: `Copied ${filteredParcels.length} code${filteredParcels.length === 1 ? '' : 's'}`,
-      subtitle: `${effectiveCourier}${activeListType === 'refund' ? ' · Refund/Cancel' : ''}`,
+      subtitle: scopeLabel,
       badge: 'COPY',
     });
-  }, [effectiveCourier, filteredParcels, activeListType]);
+  }, [effectiveCourier, activeFolder, filteredParcels, activeListType]);
 
   const handleResetFilters = useCallback(() => {
     setSelectedCourier('ALL');
@@ -560,6 +606,33 @@ export default function ScansTableScreen() {
   const showPendingDot = isSupabaseConfigured && pendingCount > 0;
   const selectedCourierBrand =
     effectiveCourier !== 'ALL' ? COURIER_COLORS[effectiveCourier] : null;
+  const canCopyFiltered = effectiveCourier !== 'ALL' || activeFolder !== null;
+  const copyButtonBg =
+    filteredParcels.length === 0
+      ? '#E2E8F0'
+      : justCopied
+      ? '#10B981'
+      : selectedCourierBrand
+      ? selectedCourierBrand.bg
+      : isRefundList
+      ? '#EF4444'
+      : '#0F172A';
+  const copyButtonTextColor =
+    filteredParcels.length === 0
+      ? '#475569'
+      : justCopied
+      ? '#002113'
+      : selectedCourierBrand
+      ? selectedCourierBrand.text
+      : '#FFFFFF';
+  const copyButtonIconColor =
+    filteredParcels.length === 0
+      ? '#64748B'
+      : justCopied
+      ? '#002113'
+      : selectedCourierBrand
+      ? selectedCourierBrand.text
+      : '#FFFFFF';
   const headerCountLabel = hasActiveFilter
     ? `${filteredParcels.length}/${listParcels.length}`
     : String(listParcels.length);
@@ -599,42 +672,27 @@ export default function ScansTableScreen() {
             </View>
           </View>
 
-          {/* Right Actions: Per-Courier Copy (NEVER on All), Search, Settings, CSV */}
+          {/* Right Actions: Per-Courier or Folder Copy, Search, Settings, CSV */}
           <View className="flex-row items-center gap-1.5 shrink-0">
-            {effectiveCourier !== 'ALL' && selectedCourierBrand ? (
+            {canCopyFiltered ? (
               <Pressable
                 onPress={() => void handleCopyCourierList()}
                 disabled={filteredParcels.length === 0}
-                accessibilityLabel={`Copy ${effectiveCourier} tracking codes`}
-                style={
-                  filteredParcels.length === 0
-                    ? { backgroundColor: '#E2E8F0' }
-                    : justCopied
-                    ? { backgroundColor: '#10B981' }
-                    : { backgroundColor: selectedCourierBrand.bg }
+                accessibilityLabel={
+                  activeFolder && effectiveCourier === 'ALL'
+                    ? `Copy ${activeFolder.name} tracking codes`
+                    : `Copy ${effectiveCourier} tracking codes`
                 }
+                style={{ backgroundColor: copyButtonBg }}
                 className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-full active:opacity-85"
               >
                 <MaterialIcons
                   name={justCopied ? 'check' : 'content-copy'}
                   size={14}
-                  color={
-                    filteredParcels.length === 0
-                      ? '#64748B'
-                      : justCopied
-                      ? '#002113'
-                      : selectedCourierBrand.text
-                  }
+                  color={copyButtonIconColor}
                 />
                 <Text
-                  style={{
-                    color:
-                      filteredParcels.length === 0
-                        ? '#475569'
-                        : justCopied
-                        ? '#002113'
-                        : selectedCourierBrand.text,
-                  }}
+                  style={{ color: copyButtonTextColor }}
                   className="font-medium text-xs"
                 >
                   {justCopied ? 'Copied!' : `Copy (${filteredParcels.length})`}
@@ -742,6 +800,185 @@ export default function ScansTableScreen() {
               })}
             </View>
           </ScrollView>
+        ) : null}
+
+        {/* Folder Strip: + Create Folder, All, and custom folders for the active table */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
+          <View className="flex-row items-center gap-1.5 px-1">
+            <Pressable
+              onPress={() => {
+                setManagedFolder(null);
+                setFolderModalMode('create');
+              }}
+              accessibilityLabel={`Create new ${isRefundList ? 'Refund/Cancel' : 'Scans'} folder`}
+              style={{
+                backgroundColor: isRefundList ? '#EF4444' : '#10B981',
+              }}
+              className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-full active:opacity-85"
+            >
+              <MaterialIcons
+                name="add"
+                size={15}
+                color={isRefundList ? '#FFFFFF' : '#002113'}
+              />
+              <Text
+                style={{ color: isRefundList ? '#FFFFFF' : '#002113' }}
+                className="font-semibold text-[12px] leading-[15px]"
+              >
+                Folder
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setActiveFolder(activeListType, null)}
+              style={{
+                backgroundColor: activeFolder === null ? '#0F172A' : '#F1F5F9',
+                borderColor: activeFolder === null ? '#0F172A' : '#CBD5E1',
+                borderWidth: 1,
+              }}
+              className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-full active:opacity-85"
+            >
+              <Text
+                style={{ color: activeFolder === null ? '#FFFFFF' : '#334155' }}
+                className="font-medium text-[12px] leading-[15px]"
+              >
+                {listTotalCount > 0 ? `All ${listTotalCount}` : 'All'}
+              </Text>
+            </Pressable>
+
+            {listFolders.map((folder) => {
+              const isSelected = activeFolder?.id === folder.id;
+              const count = folderCounts[folder.id] ?? 0;
+              return (
+                <Pressable
+                  key={folder.id}
+                  onPress={() => setActiveFolder(activeListType, folder.id)}
+                  onLongPress={() => {
+                    setManagedFolder(folder);
+                    setFolderModalMode('manage');
+                  }}
+                  style={{
+                    backgroundColor: isSelected
+                      ? isRefundList
+                        ? '#B91C1C'
+                        : '#047857'
+                      : isRefundList
+                      ? '#FEF2F2'
+                      : '#ECFDF5',
+                    borderColor: isSelected
+                      ? isRefundList
+                        ? '#B91C1C'
+                        : '#047857'
+                      : isRefundList
+                      ? '#FECACA'
+                      : '#A7F3D0',
+                    borderWidth: 1,
+                  }}
+                  className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-full active:opacity-85"
+                >
+                  <MaterialIcons
+                    name="folder"
+                    size={13}
+                    color={isSelected ? '#FFFFFF' : isRefundList ? '#B91C1C' : '#047857'}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: isSelected
+                        ? '#FFFFFF'
+                        : isRefundList
+                        ? '#991B1B'
+                        : '#065F46',
+                    }}
+                    className="font-semibold text-[12px] leading-[15px]"
+                  >
+                    {count > 0 ? `${folder.name} ${count}` : folder.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </ScrollView>
+
+        {/* Active Folder Action Bar */}
+        {activeFolder ? (
+          <View
+            style={{
+              backgroundColor: isRefundList ? '#FEF2F2' : '#ECFDF5',
+              borderColor: isRefundList ? '#FECACA' : '#A7F3D0',
+            }}
+            className="flex-row items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border"
+          >
+            <View className="flex-row items-center gap-1.5 flex-1 min-w-0">
+              <MaterialIcons
+                name="folder-open"
+                size={15}
+                color={isRefundList ? '#B91C1C' : '#047857'}
+              />
+              <Text
+                numberOfLines={1}
+                style={{ color: isRefundList ? '#991B1B' : '#065F46' }}
+                className="font-semibold text-xs flex-1"
+              >
+                {activeFolder.name}
+              </Text>
+              <View
+                style={{
+                  backgroundColor: activeFolder.anyCourier
+                    ? isRefundList
+                      ? '#EF4444'
+                      : '#10B981'
+                    : '#CBD5E1',
+                }}
+                className="px-2 py-0.5 rounded-full"
+              >
+                <Text
+                  style={{
+                    color: activeFolder.anyCourier
+                      ? isRefundList
+                        ? '#FFFFFF'
+                        : '#002113'
+                      : '#334155',
+                  }}
+                  className="font-semibold text-[10px]"
+                >
+                  {activeFolder.anyCourier ? 'Any Courier' : 'Courier Lock'}
+                </Text>
+              </View>
+            </View>
+            <View className="flex-row items-center gap-1.5 shrink-0">
+              <Pressable
+                onPress={() => router.push('/(tabs)/scanner')}
+                style={{
+                  backgroundColor: isRefundList ? '#EF4444' : '#10B981',
+                }}
+                className="flex-row items-center gap-1 px-2.5 py-1 rounded-full active:opacity-85"
+              >
+                <MaterialIcons
+                  name="qr-code-scanner"
+                  size={13}
+                  color={isRefundList ? '#FFFFFF' : '#002113'}
+                />
+                <Text
+                  style={{ color: isRefundList ? '#FFFFFF' : '#002113' }}
+                  className="font-semibold text-[11px]"
+                >
+                  Scan
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setManagedFolder(activeFolder);
+                  setFolderModalMode('manage');
+                }}
+                hitSlop={6}
+                accessibilityLabel={`Manage folder ${activeFolder.name}`}
+                className="w-7 h-7 rounded-full bg-white/80 border border-slate-300 items-center justify-center"
+              >
+                <MaterialIcons name="edit" size={14} color="#334155" />
+              </Pressable>
+            </View>
+          </View>
         ) : null}
 
         {/* PH Courier Filter Chips (designated real company brand colors) */}
@@ -875,8 +1112,12 @@ export default function ScansTableScreen() {
                   color={isRefundList ? '#DC2626' : '#64748B'}
                 />
               </View>
-              <Text className="font-medium text-sm text-light-on-surface">
-                {isRefundList ? 'No refund/cancel scans yet' : 'No scans yet'}
+              <Text className="font-medium text-sm text-light-on-surface text-center">
+                {activeFolder
+                  ? `Folder "${activeFolder.name}" is empty`
+                  : isRefundList
+                  ? 'No refund/cancel scans yet'
+                  : 'No scans yet'}
               </Text>
               <Pressable
                 onPress={() => router.push('/(tabs)/scanner')}
@@ -894,12 +1135,38 @@ export default function ScansTableScreen() {
                     isRefundList ? 'text-white' : 'text-on-emerald'
                   }`}
                 >
-                  Open Scanner
+                  {activeFolder ? 'Start Rapid Scanning' : 'Open Scanner'}
                 </Text>
               </Pressable>
             </View>
           )
         }
+      />
+
+      <FolderModal
+        visible={folderModalMode !== null}
+        mode={folderModalMode ?? 'create'}
+        listType={activeListType}
+        folder={managedFolder}
+        folderCounts={folderCounts}
+        onClose={() => {
+          setFolderModalMode(null);
+          setManagedFolder(null);
+        }}
+        onCreate={async (name, anyCourier) => {
+          return createFolder(name, activeListType, { anyCourier, setActive: true });
+        }}
+        onCreateAndScan={async (name, anyCourier) => {
+          const created = await createFolder(name, activeListType, {
+            anyCourier,
+            setActive: true,
+          });
+          router.push('/(tabs)/scanner');
+          return created;
+        }}
+        onRename={renameFolder}
+        onToggleAnyCourier={toggleFolderAnyCourier}
+        onDelete={deleteFolder}
       />
     </SafeAreaView>
   );

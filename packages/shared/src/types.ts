@@ -13,6 +13,14 @@ export type ParcelStatus = 'verified' | 'duplicate';
 
 export type ParcelListType = 'normal' | 'refund';
 
+export interface FolderRecord {
+  id: string;
+  name: string;
+  listType: ParcelListType;
+  anyCourier: boolean;
+  createdAt: string;
+}
+
 export type SyncStatus = 'pending' | 'uploading' | 'synced' | 'failed';
 
 export type BatchStatus = 'active' | 'closed' | 'exported';
@@ -61,6 +69,8 @@ export interface ParcelRecord {
   barcodeFormat: BarcodeFormat;
   status: ParcelStatus;
   listType: ParcelListType;
+  folderId?: string | null;
+  folderName?: string | null;
   batchId: string;
   batchCode: string;
   staffId: string;
@@ -111,6 +121,7 @@ export interface CsvExportRow {
   tracking_number: string;
   courier: string;
   list_type: string;
+  folder: string;
   barcode_format: string;
   scan_date: string;
   scan_time: string;

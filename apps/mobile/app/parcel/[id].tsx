@@ -22,12 +22,15 @@ export default function ParcelDetailsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const parcel = useScannerStore((s) => (id ? s.getParcelById(id) : null));
+  const folders = useScannerStore((s) => s.folders);
   const removeParcel = useScannerStore((s) => s.removeParcel);
   const organizeParcel = useScannerStore((s) => s.organizeParcel);
   const moveParcelListType = useScannerStore((s) => s.moveParcelListType);
+  const assignParcelFolder = useScannerStore((s) => s.assignParcelFolder);
 
   const [savingCourier, setSavingCourier] = useState(false);
   const [savingList, setSavingList] = useState(false);
+  const [savingFolder, setSavingFolder] = useState(false);
 
   if (!parcel) {
     return (
@@ -106,6 +109,17 @@ export default function ParcelDetailsScreen() {
   };
 
   const currentListType: ParcelListType = parcel.listType ?? 'normal';
+  const availableFolders = folders.filter((f) => f.listType === currentListType);
+
+  const handleAssignFolder = async (nextFolderId: string | null) => {
+    if ((parcel.folderId ?? null) === nextFolderId || savingFolder) return;
+    setSavingFolder(true);
+    try {
+      await assignParcelFolder(parcel.id, nextFolderId);
+    } finally {
+      setSavingFolder(false);
+    }
+  };
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-light-surface">
@@ -188,6 +202,69 @@ export default function ParcelDetailsScreen() {
             </Pressable>
           </View>
         </View>
+
+        {/* Folder Picker */}
+        {availableFolders.length > 0 || parcel.folderId ? (
+          <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 gap-3">
+            <Text className="font-medium text-xs uppercase tracking-wider text-light-on-surface-variant">
+              Folder
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Pressable
+                disabled={savingFolder}
+                onPress={() => void handleAssignFolder(null)}
+                className={`px-3 py-1.5 rounded-full ${
+                  !parcel.folderId
+                    ? 'bg-light-secondary'
+                    : 'bg-light-surface-container-low border border-light-outline-variant'
+                }`}
+              >
+                <Text
+                  className={`font-medium text-xs ${
+                    !parcel.folderId ? 'text-light-on-secondary' : 'text-light-on-surface'
+                  }`}
+                >
+                  None
+                </Text>
+              </Pressable>
+              {availableFolders.map((folder) => {
+                const active = parcel.folderId === folder.id;
+                const isRefundFolder = currentListType === 'refund';
+                return (
+                  <Pressable
+                    key={folder.id}
+                    disabled={savingFolder}
+                    onPress={() => void handleAssignFolder(folder.id)}
+                    className={`flex-row items-center gap-1 px-3 py-1.5 rounded-full ${
+                      active
+                        ? isRefundFolder
+                          ? 'bg-duplicate'
+                          : 'bg-emerald'
+                        : 'bg-light-surface-container-low border border-light-outline-variant'
+                    }`}
+                  >
+                    <MaterialIcons
+                      name="folder"
+                      size={13}
+                      color={active ? (isRefundFolder ? '#FFFFFF' : '#002113') : '#475569'}
+                    />
+                    <Text
+                      className={`font-medium text-xs ${
+                        active
+                          ? isRefundFolder
+                            ? 'text-white'
+                            : 'text-on-emerald'
+                          : 'text-light-on-surface'
+                      }`}
+                    >
+                      {folder.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
 
         {/* Courier Picker */}
         <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 gap-3">

@@ -24,17 +24,27 @@ const LIST_OPTIONS: Array<{ key: ParcelListType | 'ALL'; label: string }> = [
 
 export default function ExportCenterScreen() {
   const parcels = useScannerStore((s) => s.parcels);
+  const folders = useScannerStore((s) => s.folders);
   const activeListType = useScannerStore((s) => s.activeListType);
 
   const [listFilter, setListFilter] = useState<ParcelListType | 'ALL'>(activeListType);
+  const [selectedFolderId, setSelectedFolderId] = useState<string>('ALL');
   const [courier, setCourier] = useState<CourierCode | 'ALL'>('ALL');
   const [selectedDate, setSelectedDate] = useState<string>('ALL');
   const [isExporting, setIsExporting] = useState(false);
 
+  const availableFolders = useMemo(() => {
+    if (listFilter === 'ALL') return folders;
+    return folders.filter((f) => f.listType === listFilter);
+  }, [folders, listFilter]);
+
   const listScopedParcels = useMemo(() => {
-    if (listFilter === 'ALL') return parcels;
-    return parcels.filter((p) => (p.listType ?? 'normal') === listFilter);
-  }, [parcels, listFilter]);
+    return parcels.filter((p) => {
+      if (listFilter !== 'ALL' && (p.listType ?? 'normal') !== listFilter) return false;
+      if (selectedFolderId !== 'ALL' && (p.folderId ?? null) !== selectedFolderId) return false;
+      return true;
+    });
+  }, [parcels, listFilter, selectedFolderId]);
 
   const availableDates = useMemo(() => {
     const dates = new Set<string>();
@@ -60,11 +70,18 @@ export default function ExportCenterScreen() {
     setIsExporting(true);
     try {
       const listSlug = listFilter === 'ALL' ? 'all_lists' : listFilter;
+      const activeFolderObj =
+        selectedFolderId !== 'ALL'
+          ? folders.find((f) => f.id === selectedFolderId) ?? null
+          : null;
+      const folderSlug = activeFolderObj
+        ? `_${activeFolderObj.name.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase()}`
+        : '';
       const courierSlug =
         courier === 'ALL' ? 'all' : courier.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
       const { rowCount } = await exportParcelsToCsvAndShare(
         targetParcels,
-        `scantrack_${listSlug}_${selectedDate === 'ALL' ? 'all_dates' : selectedDate}_${courierSlug}`
+        `scantrack_${listSlug}${folderSlug}_${selectedDate === 'ALL' ? 'all_dates' : selectedDate}_${courierSlug}`
       );
       Alert.alert('CSV Ready', `Exported ${rowCount} rows.`);
     } catch (err) {
@@ -96,6 +113,7 @@ export default function ExportCenterScreen() {
                   key={opt.key}
                   onPress={() => {
                     setListFilter(opt.key);
+                    setSelectedFolderId('ALL');
                     setSelectedDate('ALL');
                   }}
                   className={`px-3 py-1.5 rounded-full ${
@@ -122,6 +140,73 @@ export default function ExportCenterScreen() {
             })}
           </View>
         </View>
+
+        {/* Folder Filter */}
+        {availableFolders.length > 0 ? (
+          <View className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 gap-3">
+            <Text className="font-medium text-xs uppercase tracking-wider text-light-on-surface-variant">
+              Folder
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Pressable
+                onPress={() => {
+                  setSelectedFolderId('ALL');
+                  setSelectedDate('ALL');
+                }}
+                className={`px-3 py-1.5 rounded-full ${
+                  selectedFolderId === 'ALL'
+                    ? 'bg-emerald'
+                    : 'bg-light-surface-container-low border border-light-outline-variant'
+                }`}
+              >
+                <Text
+                  className={`font-medium text-xs ${
+                    selectedFolderId === 'ALL' ? 'text-on-emerald' : 'text-light-on-surface'
+                  }`}
+                >
+                  All folders
+                </Text>
+              </Pressable>
+              {availableFolders.map((folder) => {
+                const active = selectedFolderId === folder.id;
+                const isRefundFolder = folder.listType === 'refund';
+                return (
+                  <Pressable
+                    key={folder.id}
+                    onPress={() => {
+                      setSelectedFolderId(folder.id);
+                      setSelectedDate('ALL');
+                    }}
+                    className={`flex-row items-center gap-1 px-3 py-1.5 rounded-full ${
+                      active
+                        ? isRefundFolder
+                          ? 'bg-duplicate'
+                          : 'bg-emerald'
+                        : 'bg-light-surface-container-low border border-light-outline-variant'
+                    }`}
+                  >
+                    <MaterialIcons
+                      name="folder"
+                      size={13}
+                      color={active ? (isRefundFolder ? '#FFFFFF' : '#002113') : '#475569'}
+                    />
+                    <Text
+                      className={`font-medium text-xs ${
+                        active
+                          ? isRefundFolder
+                            ? 'text-white'
+                            : 'text-on-emerald'
+                          : 'text-light-on-surface'
+                      }`}
+                    >
+                      {folder.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
 
         {/* Filter by Date */}
         {availableDates.length > 0 ? (

@@ -31,6 +31,7 @@ import {
   ParcelListType,
   RectBox,
   ScanConsensusState,
+  validateScanForAnyCourier,
   validateScanForSelectedCourier,
 } from '@scantrack/shared';
 import { normalizeVisionCameraCodeType } from '../../src/lib/barcodeEngine';
@@ -39,6 +40,7 @@ import { useScannerStore } from '../../src/store/useScannerStore';
 import { useNotificationStore } from '../../src/store/useNotificationStore';
 import { ImageActionIcon } from '../../src/components/ImageActionIcon';
 import { CourierWheelPicker } from '../../src/components/CourierWheelPicker';
+import { FolderModal } from '../../src/components/FolderModal';
 
 const SAME_CODE_REARM_MS = 2500;
 const IGNORED_NOTICE_THROTTLE_MS = 2200;
@@ -79,6 +81,7 @@ interface ReticleBoxFeedback {
   type: 'success' | 'duplicate' | 'wrong_courier';
   courier: string;
   isRefund: boolean;
+  folderName?: string | null;
   duplicateSourceList?: ParcelListType | null;
 }
 
@@ -105,9 +108,10 @@ export default function LiveScannerScreen() {
   const activeFrameCodeRef = useRef<{
     value: string;
     listType: ParcelListType;
+    folderId: string | null;
     courier: CourierCode;
     lastSeenAt: number;
-  }>({ value: '', listType: 'normal', courier: 'LEX/Lazada', lastSeenAt: 0 });
+  }>({ value: '', listType: 'normal', folderId: null, courier: 'LEX/Lazada', lastSeenAt: 0 });
   const lastIgnoredRef = useRef<number>(0);
   const lastWrongRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
   const ignoredTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -121,6 +125,7 @@ export default function LiveScannerScreen() {
   const [wrongCourierNotice, setWrongCourierNotice] = useState<WrongCourierNotice | null>(null);
   const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
   const [boxFeedback, setBoxFeedback] = useState<ReticleBoxFeedback | null>(null);
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
 
   const selectedCourierCount = useScannerStore((s) =>
     s.activeListType === 'refund'
@@ -133,10 +138,24 @@ export default function LiveScannerScreen() {
   const isPaused = useScannerStore((s) => s.isPaused);
   const selectedScannerCourier = useScannerStore((s) => s.selectedScannerCourier);
   const activeListType = useScannerStore((s) => s.activeListType);
+  const folders = useScannerStore((s) => s.folders);
+  const folderCounts = useScannerStore((s) => s.folderCounts);
+  const activeNormalFolderId = useScannerStore((s) => s.activeNormalFolderId);
+  const activeRefundFolderId = useScannerStore((s) => s.activeRefundFolderId);
+  const setActiveFolder = useScannerStore((s) => s.setActiveFolder);
+  const createFolder = useScannerStore((s) => s.createFolder);
+  const toggleFolderAnyCourier = useScannerStore((s) => s.toggleFolderAnyCourier);
   const torchEnabled = useScannerStore((s) => s.torchEnabled);
   const zoomLevel = useScannerStore((s) => s.zoomLevel);
   const settings = useScannerStore((s) => s.settings);
   const lastFeedback = useScannerStore((s) => s.lastFeedback);
+
+  const listFolders = folders.filter((f) => f.listType === activeListType);
+  const activeFolderId =
+    activeListType === 'refund' ? activeRefundFolderId : activeNormalFolderId;
+  const activeFolder = listFolders.find((f) => f.id === activeFolderId) ?? null;
+  const activeFolderCount = activeFolder ? folderCounts[activeFolder.id] ?? 0 : 0;
+  const isAnyCourierFolder = Boolean(activeFolder?.anyCourier);
 
   const togglePause = useScannerStore((s) => s.togglePause);
   const setSelectedScannerCourier = useScannerStore((s) => s.setSelectedScannerCourier);
@@ -165,6 +184,9 @@ export default function LiveScannerScreen() {
   const activeCaptureIdRef = useRef(activeCaptureId);
   const isCapturingPhotoRef = useRef(isCapturingPhoto);
   const activeListTypeRef = useRef(activeListType);
+  const activeFolderRef = useRef(activeFolder);
+  const isAnyCourierFolderRef = useRef(isAnyCourierFolder);
+  const folderModalOpenRef = useRef(folderModalOpen);
   selectedCourierRef.current = selectedScannerCourier;
   isPausedRef.current = isPaused;
   isFocusedRef.current = isFocused;
@@ -174,6 +196,9 @@ export default function LiveScannerScreen() {
   activeCaptureIdRef.current = activeCaptureId;
   isCapturingPhotoRef.current = isCapturingPhoto;
   activeListTypeRef.current = activeListType;
+  activeFolderRef.current = activeFolder;
+  isAnyCourierFolderRef.current = isAnyCourierFolder;
+  folderModalOpenRef.current = folderModalOpen;
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
@@ -280,6 +305,7 @@ export default function LiveScannerScreen() {
       type: lastFeedback.type,
       courier: lastFeedback.parcel.courier,
       isRefund: lastFeedback.parcel.listType === 'refund',
+      folderName: lastFeedback.parcel.folderName ?? null,
       duplicateSourceList: lastFeedback.originalParcel?.listType ?? null,
     });
   }, [lastFeedback, triggerBoxFeedback]);
@@ -310,6 +336,7 @@ export default function LiveScannerScreen() {
     activeFrameCodeRef.current = {
       value: '',
       listType: activeListTypeRef.current,
+      folderId: activeFolderRef.current?.id ?? null,
       courier: nextCourier ?? selectedCourierRef.current,
       lastSeenAt: 0,
     };
@@ -320,7 +347,7 @@ export default function LiveScannerScreen() {
     if (!isPaused && isFocused) {
       resetScannerRuntimeGuards();
     }
-  }, [isPaused, isFocused, activeListType, resetScannerRuntimeGuards]);
+  }, [isPaused, isFocused, activeListType, activeFolderId, isAnyCourierFolder, resetScannerRuntimeGuards]);
 
   const measureReticleBounds = useCallback(() => {
     requestAnimationFrame(() => {
@@ -439,6 +466,7 @@ export default function LiveScannerScreen() {
       if (
         !normalizedValue ||
         isPausedRef.current ||
+        folderModalOpenRef.current ||
         isCapturingPhotoRef.current ||
         Boolean(activeCaptureIdRef.current) ||
         isProcessingRef.current
@@ -459,6 +487,7 @@ export default function LiveScannerScreen() {
           trackingNumber: normalizedValue,
           barcodeFormat: detectedFormat,
           courierOverride: courier,
+          anyCourierMode: isAnyCourierFolderRef.current,
         });
       } finally {
         isProcessingRef.current = false;
@@ -476,6 +505,7 @@ export default function LiveScannerScreen() {
       if (
         !continuousAutoScanRef.current ||
         isPausedRef.current ||
+        folderModalOpenRef.current ||
         isCapturingPhotoRef.current ||
         Boolean(activeCaptureIdRef.current) ||
         codes.length === 0
@@ -484,6 +514,8 @@ export default function LiveScannerScreen() {
       }
 
       const selectedCourier = selectedCourierRef.current;
+      const anyCourierMode = isAnyCourierFolderRef.current;
+      const currentFolderId = activeFolderRef.current?.id ?? null;
       const now = Date.now();
       const active = activeFrameCodeRef.current;
 
@@ -509,19 +541,33 @@ export default function LiveScannerScreen() {
 
       reticleCandidates.sort((a, b) => a.distanceSq - b.distanceSq);
 
-      let exactMatch: { normalizedCode: string; type?: string } | null = null;
+      let exactMatch: {
+        normalizedCode: string;
+        type?: string;
+        courier: CourierCode;
+      } | null = null;
       let wrongMatch: {
         normalizedCode: string;
         detectedCourier: CourierCode;
         type?: string;
       } | null = null;
-      let fallbackMatch: { normalizedCode: string; type?: string } | null = null;
+      let fallbackMatch: {
+        normalizedCode: string;
+        type?: string;
+        courier: CourierCode;
+      } | null = null;
       let firstReason: string | null = null;
 
       for (const { code } of reticleCandidates) {
-        const result = validateScanForSelectedCourier(code.value!, selectedCourier);
-        if (result.valid && !result.isFallbackCode) {
-          exactMatch = { normalizedCode: result.normalizedCode, type: code.type };
+        const result = anyCourierMode
+          ? validateScanForAnyCourier(code.value!, selectedCourier)
+          : validateScanForSelectedCourier(code.value!, selectedCourier);
+        if (result.valid && !result.isFallbackCode && result.courier) {
+          exactMatch = {
+            normalizedCode: result.normalizedCode,
+            type: code.type,
+            courier: result.courier,
+          };
           break;
         }
         if (result.mismatch && result.detectedCourier && !wrongMatch) {
@@ -534,9 +580,14 @@ export default function LiveScannerScreen() {
           result.valid &&
           result.isFallbackCode &&
           isFallbackSymbologyAllowed(code.type) &&
+          result.courier &&
           !fallbackMatch
         ) {
-          fallbackMatch = { normalizedCode: result.normalizedCode, type: code.type };
+          fallbackMatch = {
+            normalizedCode: result.normalizedCode,
+            type: code.type,
+            courier: result.courier,
+          };
         } else if (!firstReason && result.reason) {
           firstReason = result.reason;
         }
@@ -544,12 +595,13 @@ export default function LiveScannerScreen() {
 
       const tryCommitWithConsensus = (
         kind: 'exact' | 'fallback',
-        candidate: { normalizedCode: string; type?: string }
+        candidate: { normalizedCode: string; type?: string; courier: CourierCode }
       ) => {
         if (
           active.value === candidate.normalizedCode &&
           active.listType === activeListTypeRef.current &&
-          active.courier === selectedCourier &&
+          active.folderId === currentFolderId &&
+          (anyCourierMode || active.courier === selectedCourier) &&
           now - active.lastSeenAt < SAME_CODE_REARM_MS
         ) {
           active.lastSeenAt = now;
@@ -572,10 +624,15 @@ export default function LiveScannerScreen() {
         activeFrameCodeRef.current = {
           value: candidate.normalizedCode,
           listType: activeListTypeRef.current,
-          courier: selectedCourier,
+          folderId: currentFolderId,
+          courier: candidate.courier,
           lastSeenAt: now,
         };
-        void handleBarcodeDetected(candidate.normalizedCode, candidate.type, selectedCourier);
+        void handleBarcodeDetected(
+          candidate.normalizedCode,
+          candidate.type,
+          candidate.courier
+        );
       };
 
       // Pass 1: Exact tracking match for the selected courier
@@ -680,6 +737,7 @@ export default function LiveScannerScreen() {
       activeFrameCodeRef.current = {
         value: target.trackingNumber,
         listType: activeListTypeRef.current,
+        folderId: activeFolderRef.current?.id ?? null,
         courier: selectedCourierRef.current,
         lastSeenAt: Date.now(),
       };
@@ -799,7 +857,11 @@ export default function LiveScannerScreen() {
                 className="font-medium text-[13px] leading-[16px]"
               >
                 {isPaused
-                  ? `PAUSED · ${selectedScannerCourier} ${selectedCourierCount}`
+                  ? activeFolder
+                    ? `PAUSED · ${activeFolder.name} ${activeFolderCount}`
+                    : `PAUSED · ${selectedScannerCourier} ${selectedCourierCount}`
+                  : activeFolder
+                  ? `📁 ${activeFolder.name} ${activeFolderCount}`
                   : `${selectedScannerCourier} ${selectedCourierCount}`}
               </Text>
             </View>
@@ -840,11 +902,113 @@ export default function LiveScannerScreen() {
           </View>
         </View>
 
+        {/* Folder Controls Row: Switch / Clear active folder, + Create Folder, Any Courier toggle */}
+        <View className="flex-row items-center gap-1.5 flex-wrap">
+          <Pressable
+            onPress={() => setFolderModalOpen(true)}
+            accessibilityLabel={
+              activeFolder ? `Active folder ${activeFolder.name}` : 'Select or create folder'
+            }
+            style={{
+              backgroundColor: activeFolder
+                ? isRefundMode
+                  ? 'rgba(239, 68, 68, 0.9)'
+                  : 'rgba(16, 185, 129, 0.9)'
+                : 'rgba(11, 15, 20, 0.78)',
+              borderColor: activeFolder
+                ? isRefundMode
+                  ? '#FCA5A5'
+                  : '#6EE7B7'
+                : 'rgba(148, 163, 184, 0.45)',
+            }}
+            className="flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-full border max-w-[210px]"
+          >
+            <MaterialIcons
+              name={activeFolder ? 'folder-open' : 'folder'}
+              size={14}
+              color={activeFolder ? (isRefundMode ? '#FFFFFF' : '#002113') : '#E2E8F0'}
+            />
+            <Text
+              numberOfLines={1}
+              style={{
+                color: activeFolder ? (isRefundMode ? '#FFFFFF' : '#002113') : '#F8FAFC',
+              }}
+              className="font-semibold text-[12px] leading-[15px]"
+            >
+              {activeFolder ? `${activeFolder.name}` : 'No folder'}
+            </Text>
+            {activeFolder ? (
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  setActiveFolder(activeListType, null);
+                  resetScannerRuntimeGuards();
+                }}
+                hitSlop={8}
+                accessibilityLabel="Clear active folder"
+              >
+                <MaterialIcons
+                  name="close"
+                  size={14}
+                  color={isRefundMode ? '#FFFFFF' : '#002113'}
+                />
+              </Pressable>
+            ) : null}
+          </Pressable>
+
+          <Pressable
+            onPress={() => setFolderModalOpen(true)}
+            accessibilityLabel="Create new folder"
+            style={{
+              backgroundColor: isRefundMode ? '#EF4444' : '#10B981',
+            }}
+            className="w-7 h-7 rounded-full items-center justify-center active:opacity-85"
+          >
+            <MaterialIcons
+              name="add"
+              size={18}
+              color={isRefundMode ? '#FFFFFF' : '#002113'}
+            />
+          </Pressable>
+
+          {activeFolder ? (
+            <Pressable
+              onPress={() => {
+                void toggleFolderAnyCourier(activeFolder.id).then(() => {
+                  resetScannerRuntimeGuards();
+                });
+              }}
+              accessibilityLabel="Toggle any courier rapid scanning"
+              style={{
+                backgroundColor: isAnyCourierFolder
+                  ? 'rgba(16, 185, 129, 0.92)'
+                  : 'rgba(11, 15, 20, 0.80)',
+                borderColor: isAnyCourierFolder ? '#6EE7B7' : 'rgba(148, 163, 184, 0.5)',
+              }}
+              className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-full border"
+            >
+              <MaterialIcons
+                name={isAnyCourierFolder ? 'all-inclusive' : 'lock'}
+                size={13}
+                color={isAnyCourierFolder ? '#002113' : '#F8FAFC'}
+              />
+              <Text
+                style={{ color: isAnyCourierFolder ? '#002113' : '#F8FAFC' }}
+                className="font-semibold text-[11px] leading-[14px]"
+              >
+                {isAnyCourierFolder ? 'Any Courier' : 'Courier Lock'}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
         {isRefundMode ? (
           <View className="flex-row items-center justify-center gap-1.5 bg-duplicate/90 rounded-full px-3 py-1">
             <MaterialIcons name="assignment-return" size={14} color="#FFFFFF" />
-            <Text className="font-medium text-xs text-white">
-              Saving scans to Refund/Cancel table
+            <Text className="font-medium text-xs text-white" numberOfLines={1}>
+              {activeFolder
+                ? `Saving ${isAnyCourierFolder ? 'any courier' : selectedScannerCourier} into Refund · ${activeFolder.name}`
+                : 'Saving scans to Refund/Cancel table'}
             </Text>
           </View>
         ) : null}
@@ -991,6 +1155,8 @@ export default function LiveScannerScreen() {
                         : 'DUPLICATE · SKIPPED'
                       : boxFeedback.type === 'wrong_courier'
                       ? `WRONG · ${boxFeedback.courier}`
+                      : boxFeedback.folderName
+                      ? `${boxFeedback.isRefund ? 'REFUND' : 'SAVED'} · ${boxFeedback.folderName}`
                       : `${boxFeedback.isRefund ? 'REFUND SAVED' : 'SAVED'} · ${boxFeedback.courier}`}
                   </Text>
                 </View>
@@ -1032,8 +1198,10 @@ export default function LiveScannerScreen() {
                       backgroundColor: isRefundMode ? '#EF4444' : activeBrand.bg,
                     }}
                   />
-                  <Text allowFontScaling={false} className="font-mono text-xs text-dark-on-surface">
-                    {isRefundMode
+                  <Text allowFontScaling={false} className="font-mono text-xs text-dark-on-surface" numberOfLines={1}>
+                    {activeFolder
+                      ? `${isRefundMode ? 'REFUND · ' : ''}📁 ${activeFolder.name} ${activeFolderCount}`
+                      : isRefundMode
                       ? `REFUND · ${selectedScannerCourier} ${selectedCourierCount}`
                       : `${selectedScannerCourier} ${selectedCourierCount}`}
                   </Text>
@@ -1043,11 +1211,44 @@ export default function LiveScannerScreen() {
           </Pressable>
         </View>
 
-        {/* Game-Style 3-Item Animated Courier Wheel Picker (never overlaps scan ID) */}
-        <CourierWheelPicker
-          selectedCourier={selectedScannerCourier}
-          onSelect={handleSelectCourier}
-        />
+        {/* Game-Style 3-Item Courier Wheel OR Any-Courier Rapid Scan Banner */}
+        {isAnyCourierFolder && activeFolder ? (
+          <Pressable
+            onPress={() => setFolderModalOpen(true)}
+            style={{
+              backgroundColor: 'rgba(11, 15, 20, 0.84)',
+              borderColor: isRefundMode ? 'rgba(239, 68, 68, 0.75)' : 'rgba(16, 185, 129, 0.75)',
+            }}
+            className="w-full max-w-[320px] rounded-full border px-4 py-2.5 flex-row items-center justify-center gap-2"
+          >
+            <MaterialIcons
+              name="bolt"
+              size={18}
+              color={isRefundMode ? '#FCA5A5' : '#6EE7B7'}
+            />
+            <View className="flex-1 min-w-0">
+              <Text
+                allowFontScaling={false}
+                numberOfLines={1}
+                className="font-bold text-xs text-dark-on-surface text-center"
+              >
+                Any Courier Rapid Scan · No Auto-Sort
+              </Text>
+              <Text
+                allowFontScaling={false}
+                numberOfLines={1}
+                className="font-medium text-[10.5px] text-dark-on-surface/80 text-center"
+              >
+                Keeping all scans in 📁 {activeFolder.name}
+              </Text>
+            </View>
+          </Pressable>
+        ) : (
+          <CourierWheelPicker
+            selectedCourier={selectedScannerCourier}
+            onSelect={handleSelectCourier}
+          />
+        )}
 
         {/* Feedback Banner Slot cleanly below the wheel */}
         {wrongCourierNotice ? (
@@ -1135,13 +1336,17 @@ export default function LiveScannerScreen() {
                             : 'Scans'
                         }`
                       : 'Duplicate skipped'
-                    : lastFeedback.parcel.localImageUri
-                    ? `${lastFeedback.parcel.courier}${
-                        lastFeedback.parcel.listType === 'refund' ? ' · Refund' : ''
-                      } · Photo saved`
                     : `${lastFeedback.parcel.courier}${
-                        lastFeedback.parcel.listType === 'refund' ? ' · Refund' : ''
-                      } · Tap camera to attach photo`}
+                        lastFeedback.parcel.folderName
+                          ? ` · ${lastFeedback.parcel.folderName}`
+                          : lastFeedback.parcel.listType === 'refund'
+                          ? ' · Refund'
+                          : ''
+                      } · ${
+                        lastFeedback.parcel.localImageUri
+                          ? 'Photo saved'
+                          : 'Tap camera to attach photo'
+                      }`}
                 </Text>
               </View>
             </View>
@@ -1225,6 +1430,29 @@ export default function LiveScannerScreen() {
           </Pressable>
         </View>
       </View>
+
+      <FolderModal
+        visible={folderModalOpen}
+        mode="create"
+        listType={activeListType}
+        existingFolders={listFolders}
+        activeFolderId={activeFolderId}
+        folderCounts={folderCounts}
+        showQuickSelect={true}
+        onClose={() => setFolderModalOpen(false)}
+        onSelectFolder={(folderId) => {
+          setActiveFolder(activeListType, folderId);
+          resetScannerRuntimeGuards();
+        }}
+        onCreate={async (name, anyCourier) => {
+          const created = await createFolder(name, activeListType, {
+            anyCourier,
+            setActive: true,
+          });
+          resetScannerRuntimeGuards();
+          return created;
+        }}
+      />
     </SafeAreaView>
   );
 }

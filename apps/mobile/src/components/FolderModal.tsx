@@ -1,0 +1,662 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  BackHandler,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
+import { FolderRecord, ParcelListType } from '@scantrack/shared';
+import { ToggleSwitch } from './ToggleSwitch';
+
+interface FolderModalProps {
+  visible: boolean;
+  mode: 'create' | 'manage';
+  listType: ParcelListType;
+  folder?: FolderRecord | null;
+  existingFolders?: FolderRecord[];
+  activeFolderId?: string | null;
+  folderCounts?: Record<string, number>;
+  showQuickSelect?: boolean;
+  onClose: () => void;
+  onCreate?: (name: string, anyCourier: boolean) => Promise<FolderRecord>;
+  onCreateAndScan?: (name: string, anyCourier: boolean) => Promise<FolderRecord>;
+  onSelectFolder?: (folderId: string | null) => void;
+  onRename?: (id: string, nextName: string) => Promise<void>;
+  onToggleAnyCourier?: (id: string) => Promise<void>;
+  onDelete?: (id: string) => Promise<void>;
+}
+
+export function FolderModal({
+  visible,
+  mode,
+  listType,
+  folder,
+  existingFolders = [],
+  activeFolderId = null,
+  folderCounts = {},
+  showQuickSelect = false,
+  onClose,
+  onCreate,
+  onCreateAndScan,
+  onSelectFolder,
+  onRename,
+  onToggleAnyCourier,
+  onDelete,
+}: FolderModalProps) {
+  const [nameInput, setNameInput] = useState('');
+  const [anyCourier, setAnyCourier] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const isRefund = listType === 'refund';
+  const accentBg = isRefund ? '#EF4444' : '#10B981';
+  const accentText = isRefund ? '#FFFFFF' : '#002113';
+
+  useEffect(() => {
+    if (!visible) return;
+    if (mode === 'manage' && folder) {
+      setNameInput(folder.name);
+      setAnyCourier(folder.anyCourier);
+    } else {
+      setNameInput('');
+      setAnyCourier(true);
+    }
+    setError(null);
+    setSubmitting(false);
+  }, [visible, mode, folder]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!submitting) {
+        onClose();
+      }
+      return true;
+    });
+    return () => sub.remove();
+  }, [visible, submitting, onClose]);
+
+  if (!visible) return null;
+
+  const handleCreate = async (openScanner: boolean) => {
+    if (submitting || (!onCreate && !onCreateAndScan)) return;
+    const trimmed = nameInput.trim();
+    if (!trimmed) {
+      setError('Enter a folder name.');
+      return;
+    }
+    setError(null);
+    setSubmitting(true);
+    try {
+      if (openScanner && onCreateAndScan) {
+        await onCreateAndScan(trimmed, anyCourier);
+      } else if (onCreate) {
+        await onCreate(trimmed, anyCourier);
+      }
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create folder.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSaveName = async () => {
+    if (submitting || !folder || !onRename) return;
+    const trimmed = nameInput.trim();
+    if (!trimmed) {
+      setError('Enter a folder name.');
+      return;
+    }
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onRename(folder.id, trimmed);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to rename folder.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleToggleManagedAnyCourier = async () => {
+    if (submitting || !folder || !onToggleAnyCourier) return;
+    setSubmitting(true);
+    try {
+      await onToggleAnyCourier(folder.id);
+      setAnyCourier((prev) => !prev);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (submitting || !folder || !onDelete) return;
+    setSubmitting(true);
+    try {
+      await onDelete(folder.id);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete folder.');
+      setSubmitting(false);
+    }
+  };
+
+  const listLabel = isRefund ? 'Refund/Cancel' : 'Scans';
+
+  return (
+    <View style={styles.backdrop}>
+      <Pressable
+        style={styles.backdropTap}
+        onPress={() => {
+          if (!submitting) onClose();
+        }}
+      />
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.keyboardWrap}
+        pointerEvents="box-none"
+      >
+        <View style={styles.card}>
+          {/* Header */}
+          <View style={styles.headerRow}>
+            <View style={styles.headerTitleWrap}>
+              <View
+                style={[
+                  styles.iconCircle,
+                  { backgroundColor: isRefund ? '#FEF2F2' : '#ECFDF5' },
+                ]}
+              >
+                <MaterialIcons
+                  name={mode === 'create' ? 'create-new-folder' : 'folder'}
+                  size={20}
+                  color={isRefund ? '#DC2626' : '#006C49'}
+                />
+              </View>
+              <View style={styles.titleTextCol}>
+                <Text style={styles.title}>
+                  {mode === 'create' ? `New ${listLabel} Folder` : 'Manage Folder'}
+                </Text>
+                <Text style={styles.subtitle}>
+                  {mode === 'create'
+                    ? `Saves scans directly inside this ${listLabel} folder`
+                    : `${folderCounts[folder?.id ?? ''] ?? 0} scan${
+                        (folderCounts[folder?.id ?? ''] ?? 0) === 1 ? '' : 's'
+                      } in ${listLabel}`}
+                </Text>
+              </View>
+            </View>
+            <Pressable
+              onPress={() => {
+                if (!submitting) onClose();
+              }}
+              hitSlop={8}
+              accessibilityLabel="Close folder dialog"
+              style={styles.closeBtn}
+            >
+              <MaterialIcons name="close" size={18} color="#475569" />
+            </Pressable>
+          </View>
+
+          {/* Name Input */}
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>FOLDER NAME</Text>
+            <TextInput
+              value={nameInput}
+              onChangeText={(text) => {
+                setNameInput(text);
+                if (error) setError(null);
+              }}
+              placeholder={isRefund ? 'e.g. Refund Bin A, RTS Dec 21' : 'e.g. Morning Batch, Drop Box'}
+              placeholderTextColor="#94A3B8"
+              maxLength={40}
+              autoFocus={mode === 'create'}
+              returnKeyType="done"
+              onSubmitEditing={() => {
+                if (mode === 'create') {
+                  void handleCreate(false);
+                } else {
+                  void handleSaveName();
+                }
+              }}
+              style={styles.input}
+            />
+          </View>
+
+          {/* Any Courier Toggle */}
+          <View style={styles.toggleBox}>
+            <View style={styles.toggleTextCol}>
+              <Text style={styles.toggleTitle}>Accept Any Courier (Rapid Scan)</Text>
+              <Text style={styles.toggleDesc}>
+                Keeps all couriers inside this folder without auto-sorting or wrong-courier alerts.
+              </Text>
+            </View>
+            <ToggleSwitch
+              value={anyCourier}
+              accessibilityLabel="Accept any courier rapid scan"
+              onValueChange={() => {
+                if (submitting) return;
+                if (mode === 'manage') {
+                  void handleToggleManagedAnyCourier();
+                } else {
+                  setAnyCourier((prev) => !prev);
+                }
+              }}
+            />
+          </View>
+
+          {error ? (
+            <View style={styles.errorBox}>
+              <MaterialIcons name="error-outline" size={16} color="#DC2626" />
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          ) : null}
+
+          {/* Action Buttons */}
+          {mode === 'create' ? (
+            <View style={styles.actionRow}>
+              <Pressable
+                onPress={() => void handleCreate(false)}
+                disabled={submitting}
+                style={[
+                  styles.secondaryActionBtn,
+                  !onCreateAndScan && { backgroundColor: accentBg, borderColor: accentBg },
+                ]}
+              >
+                {submitting ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={!onCreateAndScan ? accentText : '#0F172A'}
+                  />
+                ) : (
+                  <Text
+                    style={[
+                      styles.secondaryActionText,
+                      !onCreateAndScan && { color: accentText },
+                    ]}
+                  >
+                    Create
+                  </Text>
+                )}
+              </Pressable>
+
+              {onCreateAndScan ? (
+                <Pressable
+                  onPress={() => void handleCreate(true)}
+                  disabled={submitting}
+                  style={[styles.primaryActionBtn, { backgroundColor: accentBg }]}
+                >
+                  <MaterialIcons name="qr-code-scanner" size={16} color={accentText} />
+                  <Text style={[styles.primaryActionText, { color: accentText }]}>
+                    Create &amp; Scan
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : (
+            <View style={styles.manageActionsCol}>
+              <View style={styles.actionRow}>
+                <Pressable
+                  onPress={() => {
+                    if (!submitting) onClose();
+                  }}
+                  style={styles.secondaryActionBtn}
+                >
+                  <Text style={styles.secondaryActionText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => void handleSaveName()}
+                  disabled={submitting}
+                  style={[styles.primaryActionBtn, { backgroundColor: accentBg }]}
+                >
+                  {submitting ? (
+                    <ActivityIndicator size="small" color={accentText} />
+                  ) : (
+                    <>
+                      <MaterialIcons name="check" size={16} color={accentText} />
+                      <Text style={[styles.primaryActionText, { color: accentText }]}>
+                        Save Name
+                      </Text>
+                    </>
+                  )}
+                </Pressable>
+              </View>
+
+              {onDelete ? (
+                <Pressable
+                  onPress={() => void handleDelete()}
+                  disabled={submitting}
+                  style={styles.deleteBtn}
+                >
+                  <MaterialIcons name="delete-outline" size={16} color="#DC2626" />
+                  <Text style={styles.deleteBtnText}>Delete Folder (keeps scans unfiled)</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          )}
+
+          {/* Optional Quick-Select Existing Folders (for Scanner) */}
+          {showQuickSelect && mode === 'create' && onSelectFolder ? (
+            <View style={styles.quickSelectSection}>
+              <Text style={styles.label}>
+                {existingFolders.length > 0
+                  ? `SWITCH ${listLabel.toUpperCase()} FOLDER`
+                  : 'NO FOLDERS YET'}
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.quickChipRow}
+              >
+                <Pressable
+                  onPress={() => {
+                    onSelectFolder(null);
+                    onClose();
+                  }}
+                  style={[
+                    styles.quickChip,
+                    activeFolderId === null
+                      ? styles.quickChipSelectedDark
+                      : styles.quickChipUnselected,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.quickChipText,
+                      activeFolderId === null
+                        ? styles.quickChipTextLight
+                        : styles.quickChipTextDark,
+                    ]}
+                  >
+                    None (Courier Wheel)
+                  </Text>
+                </Pressable>
+
+                {existingFolders.map((item) => {
+                  const selected = activeFolderId === item.id;
+                  const count = folderCounts[item.id] ?? 0;
+                  return (
+                    <Pressable
+                      key={item.id}
+                      onPress={() => {
+                        onSelectFolder(item.id);
+                        onClose();
+                      }}
+                      style={[
+                        styles.quickChip,
+                        selected
+                          ? { backgroundColor: accentBg, borderColor: accentBg }
+                          : styles.quickChipUnselected,
+                      ]}
+                    >
+                      <MaterialIcons
+                        name="folder"
+                        size={14}
+                        color={selected ? accentText : isRefund ? '#DC2626' : '#006C49'}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.quickChipText,
+                          selected ? { color: accentText } : styles.quickChipTextDark,
+                        ]}
+                      >
+                        {count > 0 ? `${item.name} ${count}` : item.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : null}
+        </View>
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 100,
+    backgroundColor: 'rgba(11, 15, 20, 0.62)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+  },
+  backdropTap: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  keyboardWrap: {
+    width: '100%',
+    maxWidth: 380,
+  },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 16,
+    gap: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.25,
+    shadowRadius: 24,
+    elevation: 20,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  headerTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
+  iconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  titleTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  title: {
+    fontFamily: 'Inter_700Bold',
+    fontSize: 15,
+    color: '#0F172A',
+  },
+  subtitle: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  closeBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fieldGroup: {
+    gap: 6,
+  },
+  label: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 10.5,
+    letterSpacing: 0.5,
+    color: '#64748B',
+  },
+  input: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontFamily: 'Inter_500Medium',
+    fontSize: 14,
+    color: '#0F172A',
+  },
+  toggleBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  toggleTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  toggleTitle: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 12.5,
+    color: '#0F172A',
+  },
+  toggleDesc: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 11,
+    lineHeight: 15,
+    color: '#64748B',
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FEF2F2',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  errorText: {
+    fontFamily: 'Inter_500Medium',
+    fontSize: 12,
+    color: '#DC2626',
+    flex: 1,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  manageActionsCol: {
+    gap: 8,
+  },
+  secondaryActionBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryActionText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 13,
+    color: '#0F172A',
+  },
+  primaryActionBtn: {
+    flex: 1.25,
+    height: 42,
+    borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  primaryActionText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 13,
+  },
+  deleteBtn: {
+    height: 38,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  deleteBtnText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 12,
+    color: '#DC2626',
+  },
+  quickSelectSection: {
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingTop: 10,
+    gap: 8,
+  },
+  quickChipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  quickChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  quickChipSelectedDark: {
+    backgroundColor: '#1E293B',
+    borderColor: '#1E293B',
+  },
+  quickChipUnselected: {
+    backgroundColor: '#F1F5F9',
+    borderColor: '#CBD5E1',
+  },
+  quickChipText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 11.5,
+  },
+  quickChipTextLight: {
+    color: '#FFFFFF',
+  },
+  quickChipTextDark: {
+    color: '#0F172A',
+  },
+});

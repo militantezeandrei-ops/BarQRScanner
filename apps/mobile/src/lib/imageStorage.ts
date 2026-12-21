@@ -23,12 +23,14 @@ export async function saveOrganizedParcelPhoto(
   sourceUri: string,
   trackingNumber: string,
   courier: CourierCode,
-  scannedAtIso: string
+  scannedAtIso: string,
+  folderName?: string | null
 ): Promise<SavedImageMeta> {
   const { folderPath, filename, fullRelativePath } = buildOrganizedImagePath(
     trackingNumber,
     courier,
-    scannedAtIso
+    scannedAtIso,
+    folderName
   );
 
   const targetDir = `${getBaseDir()}${folderPath}/`;
@@ -66,12 +68,14 @@ export async function moveOrganizedParcelPhoto(
   currentLocalUri: string,
   newTrackingNumber: string,
   newCourier: CourierCode,
-  scannedAtIso: string
+  scannedAtIso: string,
+  folderName?: string | null
 ): Promise<SavedImageMeta> {
   const { folderPath, filename, fullRelativePath } = buildOrganizedImagePath(
     newTrackingNumber,
     newCourier,
-    scannedAtIso
+    scannedAtIso,
+    folderName
   );
 
   const targetDir = `${getBaseDir()}${folderPath}/`;

@@ -77,9 +77,31 @@ async function upsertParcelToSupabase(parcel: ParcelRecord): Promise<void> {
     duplicate_of_id: parcel.duplicateOfId ?? null,
   };
 
-  let { error } = await supabase
-    .from('parcels')
-    .upsert({ ...basePayload, list_type: parcel.listType ?? 'normal' }, { onConflict: 'id' });
+  const listTypePayload = {
+    ...basePayload,
+    list_type: parcel.listType ?? 'normal',
+  };
+
+  let { error } = await supabase.from('parcels').upsert(
+    {
+      ...listTypePayload,
+      folder_id: parcel.folderId ?? null,
+      folder_name: parcel.folderName ?? null,
+    },
+    { onConflict: 'id' }
+  );
+
+  // Gracefully retry without folder columns if migration 007 has not been applied yet
+  if (
+    error &&
+    (error.message.toLowerCase().includes('folder_id') ||
+      error.message.toLowerCase().includes('folder_name'))
+  ) {
+    const retryList = await supabase
+      .from('parcels')
+      .upsert(listTypePayload, { onConflict: 'id' });
+    error = retryList.error;
+  }
 
   // Gracefully retry without list_type if migration 006 has not been applied yet
   if (error && error.message.toLowerCase().includes('list_type')) {

@@ -115,6 +115,8 @@ export default function PersonalDashboardPage() {
             barcodeFormat: r.barcode_format ?? 'CODE-128',
             status: r.status,
             listType: r.list_type === 'refund' ? 'refund' : 'normal',
+            folderId: r.folder_id ? String(r.folder_id) : null,
+            folderName: r.folder_name ? String(r.folder_name) : null,
             batchId: String(r.batch_id ?? ''),
             batchCode: String(r.batch_code ?? ''),
             staffId: String(r.staff_id ?? ''),
