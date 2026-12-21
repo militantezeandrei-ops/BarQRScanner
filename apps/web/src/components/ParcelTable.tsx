@@ -109,14 +109,12 @@ export function ParcelTable({
   const [statusFilter, setStatusFilter] = useState<'all' | 'verified' | 'duplicate'>('all');
   const [copied, setCopied] = useState(false);
 
-  // Expandable read-only rows (NO inline editing!)
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
-
-  // Selection mode + Hold-and-Hover drag-to-select state
+  // Selection mode + Hold-and-Hover drag-to-select state (no inline expansion!)
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const isDragSelectingRef = useRef(false);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const dragActivatedRef = useRef(false);
   const toggledInGestureRef = useRef<Set<string>>(new Set());
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -237,7 +235,6 @@ export function ParcelTable({
     setViewingUnfiled(false);
     setSelectionMode(false);
     setSelectedIds(new Set());
-    setExpandedIds(new Set());
   }, [listType]);
 
   // Reset filters & selection on directory navigation
@@ -246,7 +243,6 @@ export function ParcelTable({
     setCourier('ALL');
     setSelectedDate('ALL');
     setStatusFilter('all');
-    setExpandedIds(new Set());
     setSelectionMode(false);
     setSelectedIds(new Set());
   }, [currentFolderId, viewingUnfiled]);
@@ -315,7 +311,6 @@ export function ParcelTable({
       dragActivatedRef.current = true;
       isDragSelectingRef.current = true;
       toggledInGestureRef.current = new Set([parcelId]);
-      setExpandedIds(new Set());
       setSelectionMode(true);
       toggleIdInSelection(parcelId);
     },
@@ -329,9 +324,9 @@ export function ParcelTable({
       if (target.closest('button, input, select, a, label')) return;
 
       dragActivatedRef.current = false;
+      pointerStartRef.current = { x: e.clientX, y: e.clientY };
       clearHoldTimer();
 
-      // If already in selection mode, pressing immediately starts drag-select!
       if (selectionMode) {
         startDragOnRow(parcelId);
         return;
@@ -354,10 +349,17 @@ export function ParcelTable({
     [toggleIdInSelection]
   );
 
-  // Touch drag support (elementFromPoint reads hovered row under finger)
+  // Cancel pending long-press if user is swiping/scrolling; support touch drag-select
   const handleTablePointerMove = useCallback(
     (e: React.PointerEvent<HTMLTableSectionElement>) => {
-      if (!isDragSelectingRef.current || e.pointerType === 'mouse') return;
+      if (!isDragSelectingRef.current) {
+        const start = pointerStartRef.current;
+        if (start && (Math.abs(e.clientX - start.x) > 8 || Math.abs(e.clientY - start.y) > 8)) {
+          clearHoldTimer();
+        }
+        return;
+      }
+      if (e.pointerType === 'mouse') return;
       const el = document.elementFromPoint(e.clientX, e.clientY);
       const tr = el?.closest('tr[data-parcel-id]') as HTMLElement | null;
       const pid = tr?.dataset.parcelId;
@@ -366,7 +368,7 @@ export function ParcelTable({
         toggleIdInSelection(pid);
       }
     },
-    [toggleIdInSelection]
+    [clearHoldTimer, toggleIdInSelection]
   );
 
   const handleRowClick = useCallback(
@@ -377,14 +379,7 @@ export function ParcelTable({
       }
       if (selectionMode) {
         toggleIdInSelection(parcel.id);
-        return;
       }
-      setExpandedIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(parcel.id)) next.delete(parcel.id);
-        else next.add(parcel.id);
-        return next;
-      });
     },
     [selectionMode, toggleIdInSelection]
   );
@@ -829,7 +824,6 @@ export function ParcelTable({
                         setSelectionMode(false);
                         setSelectedIds(new Set());
                       } else {
-                        setExpandedIds(new Set());
                         setSelectionMode(true);
                       }
                     }}
@@ -881,7 +875,7 @@ export function ParcelTable({
                   />
                 </div>
                 <span className="text-[11px] text-light-on-surface-variant">
-                  Hold &amp; drag across rows to toggle checkboxes · Click row to expand
+                  Hold &amp; drag across rows to toggle checkboxes
                 </span>
               </div>
             </div>
@@ -965,6 +959,7 @@ export function ParcelTable({
                     <th className="py-2.5 px-4">COURIER</th>
                     <th className="py-2.5 px-4">TIME</th>
                     <th className="py-2.5 px-4">STATUS</th>
+                    <th className="py-2.5 px-3 text-right">ACTIONS</th>
                   </tr>
                 </thead>
                 <tbody
@@ -974,7 +969,7 @@ export function ParcelTable({
                   {dateGroups.map((group) => (
                     <React.Fragment key={group.date}>
                       <tr className={isRefundList ? 'bg-duplicate-tint/70' : 'bg-light-surface-container/70'}>
-                        <td colSpan={5} className="py-2 px-4">
+                        <td colSpan={6} className="py-2 px-4">
                           <div className="inline-flex items-center gap-2">
                             <Calendar className="w-4 h-4 text-light-primary" />
                             <span className="font-semibold text-xs">
@@ -989,188 +984,131 @@ export function ParcelTable({
 
                       {group.parcels.map((parcel) => {
                         const isSelected = selectedIds.has(parcel.id);
-                        const isExpanded = expandedIds.has(parcel.id) && !selectionMode;
                         const brand = COURIER_COLORS[parcel.courier];
 
                         return (
-                          <React.Fragment key={parcel.id}>
-                            <tr
-                              data-parcel-id={parcel.id}
-                              onPointerDown={(e) => handleRowPointerDown(parcel.id, e)}
-                              onPointerEnter={() => handleRowPointerEnter(parcel.id)}
-                              onClick={() => handleRowClick(parcel)}
-                              className={`cursor-pointer transition-colors ${
-                                isSelected
-                                  ? 'bg-emerald-tint/60'
-                                  : isExpanded
-                                  ? 'bg-light-surface-container-low'
-                                  : 'hover:bg-light-surface-container-low/60'
-                              }`}
-                            >
-                              <td className="py-2 px-3 text-center">
-                                {selectionMode ? (
-                                  <button
-                                    type="button"
-                                    aria-label={isSelected ? 'Uncheck item' : 'Check item'}
-                                    onPointerDown={(e) => {
-                                      e.stopPropagation();
-                                      startDragOnRow(parcel.id);
-                                    }}
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="inline-flex items-center justify-center"
-                                  >
-                                    {isSelected ? (
-                                      <CheckSquare className="w-4 h-4 text-on-emerald-tint" />
-                                    ) : (
-                                      <Square className="w-4 h-4 text-light-on-surface-variant" />
-                                    )}
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onViewImage(parcel);
-                                    }}
-                                    aria-label={`View ${parcel.trackingNumber}`}
-                                    className="w-8 h-8 rounded-md bg-emerald-tint border border-emerald/30 text-on-emerald-tint inline-flex items-center justify-center hover:bg-emerald hover:text-on-emerald"
-                                  >
-                                    <ImageIcon className="w-4 h-4" />
-                                  </button>
-                                )}
-                              </td>
-
-                              <td className="py-2 px-4 font-mono text-xs font-semibold text-light-on-surface tabular-nums">
-                                <div className="flex items-center gap-1.5">
-                                  {isExpanded ? (
-                                    <ChevronDown className="w-3.5 h-3.5 text-light-on-surface-variant shrink-0" />
-                                  ) : (
-                                    <ChevronRight className="w-3.5 h-3.5 text-light-on-surface-variant shrink-0" />
-                                  )}
-                                  <span>{parcel.trackingNumber}</span>
-                                </div>
-                              </td>
-
-                              <td className="py-2 px-4">
-                                <span
-                                  style={{
-                                    backgroundColor: brand.tintBg,
-                                    borderColor: brand.tintBorder,
-                                    color: brand.tintText,
+                          <tr
+                            key={parcel.id}
+                            data-parcel-id={parcel.id}
+                            onPointerDown={(e) => handleRowPointerDown(parcel.id, e)}
+                            onPointerEnter={() => handleRowPointerEnter(parcel.id)}
+                            onClick={() => handleRowClick(parcel)}
+                            className={`transition-colors ${
+                              selectionMode ? 'cursor-pointer' : ''
+                            } ${
+                              isSelected
+                                ? 'bg-emerald-tint/60'
+                                : 'hover:bg-light-surface-container-low/60'
+                            }`}
+                          >
+                            <td className="py-2 px-3 text-center">
+                              {selectionMode ? (
+                                <button
+                                  type="button"
+                                  aria-label={isSelected ? 'Uncheck item' : 'Check item'}
+                                  onPointerDown={(e) => {
+                                    e.stopPropagation();
+                                    startDragOnRow(parcel.id);
                                   }}
-                                  className="inline-flex items-center px-2.5 py-0.5 rounded-full border text-xs font-semibold"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="inline-flex items-center justify-center"
                                 >
-                                  {parcel.courier}
+                                  {isSelected ? (
+                                    <CheckSquare className="w-4 h-4 text-on-emerald-tint" />
+                                  ) : (
+                                    <Square className="w-4 h-4 text-light-on-surface-variant" />
+                                  )}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onViewImage(parcel);
+                                  }}
+                                  aria-label={`View ${parcel.trackingNumber}`}
+                                  className="w-8 h-8 rounded-md bg-emerald-tint border border-emerald/30 text-on-emerald-tint inline-flex items-center justify-center hover:bg-emerald hover:text-on-emerald"
+                                >
+                                  <ImageIcon className="w-4 h-4" />
+                                </button>
+                              )}
+                            </td>
+
+                            <td className="py-2 px-4 font-mono text-xs font-semibold text-light-on-surface tabular-nums">
+                              <span>{parcel.trackingNumber}</span>
+                            </td>
+
+                            <td className="py-2 px-4">
+                              <span
+                                style={{
+                                  backgroundColor: brand.tintBg,
+                                  borderColor: brand.tintBorder,
+                                  color: brand.tintText,
+                                }}
+                                className="inline-flex items-center px-2.5 py-0.5 rounded-full border text-xs font-semibold"
+                              >
+                                {parcel.courier}
+                              </span>
+                            </td>
+
+                            <td className="py-2 px-4 font-mono text-xs text-light-on-surface-variant whitespace-nowrap">
+                              {formatDateTime(parcel.scannedAt)}
+                            </td>
+
+                            <td className="py-2 px-4">
+                              {parcel.status === 'duplicate' ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-duplicate-tint text-on-duplicate-tint text-xs font-semibold">
+                                  <AlertCircle className="w-3.5 h-3.5" />
+                                  Duplicate
                                 </span>
-                              </td>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-tint text-on-emerald-tint text-xs font-semibold">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Verified
+                                </span>
+                              )}
+                            </td>
 
-                              <td className="py-2 px-4 font-mono text-xs text-light-on-surface-variant whitespace-nowrap">
-                                {formatDateTime(parcel.scannedAt)}
-                              </td>
-
-                              <td className="py-2 px-4">
-                                {parcel.status === 'duplicate' ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-duplicate-tint text-on-duplicate-tint text-xs font-semibold">
-                                    <AlertCircle className="w-3.5 h-3.5" />
-                                    Duplicate
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-tint text-on-emerald-tint text-xs font-semibold">
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    Verified
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-
-                            {/* Read-only Expandable Row Detail Panel (All edits via Edit modal!) */}
-                            <tr>
-                              <td colSpan={5} className="p-0 border-0">
-                                <div
-                                  className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-                                    isExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
-                                  }`}
+                            <td
+                              className="py-2 px-3 text-right whitespace-nowrap"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(parcel)}
+                                  title="Edit record"
+                                  className="p-1.5 rounded hover:bg-emerald-tint text-on-emerald-tint"
                                 >
-                                  <div className="overflow-hidden">
-                                    <div
-                                      className="px-6 py-3.5 bg-light-surface-container-low border-b border-light-outline-variant flex flex-col gap-3 md:flex-row md:items-center md:justify-between"
-                                      onClick={(e) => e.stopPropagation()}
-                                    >
-                                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-1.5 text-xs">
-                                        <div>
-                                          <div className="text-[10px] font-semibold uppercase text-light-on-surface-variant">
-                                            Record ID
-                                          </div>
-                                          <div className="font-mono text-light-on-surface truncate max-w-[140px]">
-                                            {parcel.id}
-                                          </div>
-                                        </div>
-                                        <div>
-                                          <div className="text-[10px] font-semibold uppercase text-light-on-surface-variant">
-                                            SKU (Optional)
-                                          </div>
-                                          <div className="font-mono text-light-on-surface">
-                                            {parcel.sku || '—'}
-                                          </div>
-                                        </div>
-                                        <div>
-                                          <div className="text-[10px] font-semibold uppercase text-light-on-surface-variant">
-                                            Format
-                                          </div>
-                                          <div className="font-mono text-light-on-surface">
-                                            {parcel.barcodeFormat}
-                                          </div>
-                                        </div>
-                                        <div>
-                                          <div className="text-[10px] font-semibold uppercase text-light-on-surface-variant">
-                                            Folder Path
-                                          </div>
-                                          <div className="text-light-on-surface truncate max-w-[180px]">
-                                            {currentPathString ? `Home / ${currentPathString}` : 'Unfiled'}
-                                          </div>
-                                        </div>
-                                      </div>
-
-                                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                                        <button
-                                          type="button"
-                                          onClick={() => openEditModal(parcel)}
-                                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald text-on-emerald text-xs font-semibold hover:opacity-90"
-                                        >
-                                          <Edit3 className="w-3.5 h-3.5" />
-                                          Edit
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setOrganizeTarget(parcel)}
-                                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-light-secondary text-light-on-secondary text-xs font-semibold"
-                                        >
-                                          <FolderInput className="w-3.5 h-3.5" />
-                                          Organize
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => void handleCopyText(parcel.trackingNumber)}
-                                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-light-outline-variant text-xs font-semibold"
-                                        >
-                                          <Copy className="w-3.5 h-3.5" />
-                                          Copy
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setConfirmDeleteIds([parcel.id])}
-                                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-duplicate-tint border border-duplicate/30 text-on-duplicate-tint text-xs font-semibold"
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                          Delete
-                                        </button>
-                                      </div>
-                                    </div>
-                                  </div>
-                                </div>
-                              </td>
-                            </tr>
-                          </React.Fragment>
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setOrganizeTarget(parcel)}
+                                  title="Move to folder"
+                                  className="p-1.5 rounded hover:bg-light-surface-container text-light-on-surface-variant"
+                                >
+                                  <FolderInput className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyText(parcel.trackingNumber)}
+                                  title="Copy code"
+                                  className="p-1.5 rounded hover:bg-light-surface-container text-light-on-surface-variant"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteIds([parcel.id])}
+                                  title="Delete"
+                                  className="p-1.5 rounded hover:bg-duplicate-tint text-light-error"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
                         );
                       })}
                     </React.Fragment>
@@ -1178,7 +1116,7 @@ export function ParcelTable({
 
                   {filtered.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-12 text-center text-sm text-light-on-surface-variant">
+                      <td colSpan={6} className="py-12 text-center text-sm text-light-on-surface-variant">
                         No records in this folder yet.
                       </td>
                     </tr>

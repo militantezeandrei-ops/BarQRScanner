@@ -34,7 +34,6 @@ import {
   COURIERS,
   FolderRecord,
   formatDateHeading,
-  formatDateTime,
   getChildFolders,
   getDescendantFolderIds,
   getFolderBreadcrumb,
@@ -212,270 +211,120 @@ const DateSectionHeader = React.memo(function DateSectionHeader({
   );
 });
 
-const ExpandedParcelDetail = React.memo(function ExpandedParcelDetail({
-  parcel,
-  folderPathLabel,
-  hasImage,
-  onEdit,
-  onOpenDetails,
-  onOpenOrganize,
-  onCopySingle,
-  onPhotoPress,
-  onDeleteSingle,
-}: {
-  parcel: ParcelRecord;
-  folderPathLabel: string;
-  hasImage: boolean;
-  onEdit: (id: string) => void;
-  onOpenDetails: (id: string) => void;
-  onOpenOrganize: (parcel: ParcelRecord) => void;
-  onCopySingle: (trackingNumber: string) => void;
-  onPhotoPress: (id: string, hasImage: boolean) => void;
-  onDeleteSingle: (parcel: ParcelRecord) => void;
-}) {
-  const expandOpacity = useRef(new Animated.Value(0)).current;
-  const expandTranslateY = useRef(new Animated.Value(-5)).current;
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.timing(expandOpacity, {
-        toValue: 1,
-        duration: 160,
-        useNativeDriver: true,
-      }),
-      Animated.timing(expandTranslateY, {
-        toValue: 0,
-        duration: 160,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [expandOpacity, expandTranslateY]);
-
-  return (
-    <Animated.View
-      style={[
-        styles.expandedCard,
-        {
-          opacity: expandOpacity,
-          transform: [{ translateY: expandTranslateY }],
-        },
-      ]}
-    >
-      <View style={styles.expandedGrid}>
-        <View style={styles.expandedFieldFull}>
-          <Text style={styles.expandedLabel}>TRACKING NUMBER</Text>
-          <Text style={styles.expandedValueMono} selectable>
-            {parcel.trackingNumber}
-          </Text>
-        </View>
-        <View style={styles.expandedFieldHalf}>
-          <Text style={styles.expandedLabel}>SKU (OPTIONAL)</Text>
-          <Text style={styles.expandedValueMono}>
-            {parcel.sku || '—'}
-          </Text>
-        </View>
-        <View style={styles.expandedFieldHalf}>
-          <Text style={styles.expandedLabel}>FORMAT</Text>
-          <Text style={styles.expandedValueMono}>
-            {parcel.barcodeFormat === 'QR_CODE' ? 'QR' : parcel.barcodeFormat}
-          </Text>
-        </View>
-        <View style={styles.expandedFieldHalf}>
-          <Text style={styles.expandedLabel}>SCANNED</Text>
-          <Text style={styles.expandedValue}>
-            {formatDateTime(parcel.scannedAt)}
-          </Text>
-        </View>
-        <View style={styles.expandedFieldHalf}>
-          <Text style={styles.expandedLabel}>FOLDER</Text>
-          <Text style={styles.expandedValue} numberOfLines={1}>
-            {folderPathLabel || 'Unfiled'}
-          </Text>
-        </View>
-      </View>
-
-      <View style={styles.expandedActionsRow}>
-        <Pressable onPress={() => onEdit(parcel.id)} style={styles.expandedActionPrimary}>
-          <MaterialIcons name="edit" size={14} color="#002113" />
-          <Text style={styles.expandedActionPrimaryText}>Edit</Text>
-        </Pressable>
-        <Pressable onPress={() => onOpenOrganize(parcel)} style={styles.expandedActionBtn}>
-          <MaterialIcons name="drive-file-move" size={14} color="#047857" />
-          <Text style={styles.expandedActionText}>Organize</Text>
-        </Pressable>
-        <Pressable onPress={() => onOpenDetails(parcel.id)} style={styles.expandedActionBtn}>
-          <MaterialIcons name="open-in-new" size={14} color="#334155" />
-          <Text style={styles.expandedActionText}>Details</Text>
-        </Pressable>
-        <Pressable onPress={() => onCopySingle(parcel.trackingNumber)} style={styles.expandedActionBtn}>
-          <MaterialIcons name="content-copy" size={14} color="#334155" />
-          <Text style={styles.expandedActionText}>Copy</Text>
-        </Pressable>
-        <Pressable onPress={() => onPhotoPress(parcel.id, hasImage)} style={styles.expandedActionBtn}>
-          <MaterialIcons
-            name={hasImage ? 'image' : 'add-a-photo'}
-            size={14}
-            color={hasImage ? '#047857' : '#334155'}
-          />
-          <Text style={styles.expandedActionText}>{hasImage ? 'Photo' : 'Add'}</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => onDeleteSingle(parcel)}
-          style={[styles.expandedActionBtn, styles.expandedActionDelete]}
-        >
-          <MaterialIcons name="delete-outline" size={14} color="#DC2626" />
-        </Pressable>
-      </View>
-    </Animated.View>
-  );
-});
-
 const ParcelTableRow = React.memo(function ParcelTableRow({
   rowNumber,
   parcel,
-  folderPathLabel,
   timeHms,
   hasImage,
   selectionMode,
   isSelected,
-  isExpanded,
   onPressRow,
   onLongPressRow,
   onStartDragFromCheckbox,
   onPhotoPress,
-  onEdit,
-  onOpenDetails,
-  onOpenOrganize,
-  onCopySingle,
-  onDeleteSingle,
 }: {
   rowNumber: number;
   parcel: ParcelRecord;
-  folderPathLabel: string;
   timeHms: string;
   hasImage: boolean;
   selectionMode: boolean;
   isSelected: boolean;
-  isExpanded: boolean;
   onPressRow: (id: string) => void;
   onLongPressRow: (id: string) => void;
   onStartDragFromCheckbox: (id: string) => void;
   onPhotoPress: (id: string, hasImage: boolean) => void;
-  onEdit: (id: string) => void;
-  onOpenDetails: (id: string) => void;
-  onOpenOrganize: (parcel: ParcelRecord) => void;
-  onCopySingle: (trackingNumber: string) => void;
-  onDeleteSingle: (parcel: ParcelRecord) => void;
 }) {
   const brand = COURIER_COLORS[parcel.courier];
   const dotColor = syncDotColor(parcel.syncStatus);
 
   return (
-    <View>
-      <Pressable
-        onPress={() => onPressRow(parcel.id)}
-        onLongPress={() => onLongPressRow(parcel.id)}
-        delayLongPress={260}
-        accessibilityRole="button"
-        accessibilityState={{
-          selected: selectionMode ? isSelected : undefined,
-          expanded: !selectionMode ? isExpanded : undefined,
-        }}
-        style={[
-          styles.row,
-          isSelected && styles.rowSelected,
-          isExpanded && !selectionMode && styles.rowExpanded,
-        ]}
-      >
-        {selectionMode ? (
-          <Pressable
-            onPressIn={(e) => {
-              e.stopPropagation();
-              onStartDragFromCheckbox(parcel.id);
-            }}
-            hitSlop={6}
-            style={styles.checkboxCol}
-          >
-            <MaterialIcons
-              name={isSelected ? 'check-box' : 'check-box-outline-blank'}
-              size={17}
-              color={isSelected ? '#047857' : '#94A3B8'}
-            />
-          </Pressable>
-        ) : (
-          <Text allowFontScaling={false} numberOfLines={1} style={styles.numText}>
-            {rowNumber}
-          </Text>
-        )}
+    <Pressable
+      onPress={() => onPressRow(parcel.id)}
+      onLongPress={() => onLongPressRow(parcel.id)}
+      delayLongPress={280}
+      accessibilityRole="button"
+      accessibilityState={{
+        selected: selectionMode ? isSelected : undefined,
+      }}
+      style={[
+        styles.row,
+        isSelected && styles.rowSelected,
+      ]}
+    >
+      {selectionMode ? (
+        <Pressable
+          onPressIn={(e) => {
+            e.stopPropagation();
+            onStartDragFromCheckbox(parcel.id);
+          }}
+          hitSlop={6}
+          style={styles.checkboxCol}
+        >
+          <MaterialIcons
+            name={isSelected ? 'check-box' : 'check-box-outline-blank'}
+            size={17}
+            color={isSelected ? '#047857' : '#94A3B8'}
+          />
+        </Pressable>
+      ) : (
+        <Text allowFontScaling={false} numberOfLines={1} style={styles.numText}>
+          {rowNumber}
+        </Text>
+      )}
 
-        <View style={styles.imgCol}>
-          <Pressable
-            onPress={(e) => {
-              e.stopPropagation();
-              if (selectionMode) onPressRow(parcel.id);
-              else onPhotoPress(parcel.id, hasImage);
-            }}
-            hitSlop={6}
-            style={[styles.photoBtn, hasImage ? styles.photoBtnSaved : styles.photoBtnEmpty]}
-          >
-            <MaterialIcons
-              name={hasImage ? 'image' : 'add-a-photo'}
-              size={11}
-              color={hasImage ? '#006C49' : '#64748B'}
-            />
-          </Pressable>
-        </View>
+      <View style={styles.imgCol}>
+        <Pressable
+          onPress={(e) => {
+            e.stopPropagation();
+            if (selectionMode) onPressRow(parcel.id);
+            else onPhotoPress(parcel.id, hasImage);
+          }}
+          hitSlop={6}
+          style={[styles.photoBtn, hasImage ? styles.photoBtnSaved : styles.photoBtnEmpty]}
+        >
+          <MaterialIcons
+            name={hasImage ? 'image' : 'add-a-photo'}
+            size={11}
+            color={hasImage ? '#006C49' : '#64748B'}
+          />
+        </Pressable>
+      </View>
 
-        <View style={styles.codeCol}>
+      <View style={styles.codeCol}>
+        <Text
+          allowFontScaling={false}
+          numberOfLines={1}
+          ellipsizeMode="middle"
+          style={styles.trackingText}
+        >
+          {parcel.trackingNumber}
+        </Text>
+      </View>
+
+      <View style={styles.courierCol}>
+        <View
+          style={[
+            styles.courierBadge,
+            { backgroundColor: brand.tintBg, borderColor: brand.tintBorder },
+          ]}
+        >
           <Text
             allowFontScaling={false}
             numberOfLines={1}
-            ellipsizeMode="middle"
-            style={styles.trackingText}
+            style={[styles.courierText, { color: brand.tintText }]}
           >
-            {parcel.trackingNumber}
+            {parcel.courier}
           </Text>
         </View>
+      </View>
 
-        <View style={styles.courierCol}>
-          <View
-            style={[
-              styles.courierBadge,
-              { backgroundColor: brand.tintBg, borderColor: brand.tintBorder },
-            ]}
-          >
-            <Text
-              allowFontScaling={false}
-              numberOfLines={1}
-              style={[styles.courierText, { color: brand.tintText }]}
-            >
-              {parcel.courier}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.timeCol}>
-          <Text allowFontScaling={false} style={styles.timeText}>
-            {timeHms}
-          </Text>
-          <View style={[styles.syncDot, { backgroundColor: dotColor }]} />
-        </View>
-      </Pressable>
-
-      {isExpanded && !selectionMode ? (
-        <ExpandedParcelDetail
-          parcel={parcel}
-          folderPathLabel={folderPathLabel}
-          hasImage={hasImage}
-          onEdit={onEdit}
-          onOpenDetails={onOpenDetails}
-          onOpenOrganize={onOpenOrganize}
-          onCopySingle={onCopySingle}
-          onPhotoPress={onPhotoPress}
-          onDeleteSingle={onDeleteSingle}
-        />
-      ) : null}
-    </View>
+      <View style={styles.timeCol}>
+        <Text allowFontScaling={false} style={styles.timeText}>
+          {timeHms}
+        </Text>
+        <View style={[styles.syncDot, { backgroundColor: dotColor }]} />
+      </View>
+    </Pressable>
   );
 });
 
@@ -523,22 +372,24 @@ export default function FileExplorerScreen() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedCourier, setSelectedCourier] = useState<CourierCode | 'ALL'>('ALL');
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
-  const [expandedRowIds, setExpandedRowIds] = useState<Record<string, boolean>>({});
 
   // Folder modals
   const [folderModalMode, setFolderModalMode] = useState<'create' | 'manage' | null>(null);
   const [managedFolder, setManagedFolder] = useState<FolderRecord | null>(null);
   const [movingFolder, setMovingFolder] = useState<FolderRecord | null>(null);
 
-  // Organize / Bulk Move popup
-  const [organizeTarget, setOrganizeTarget] = useState<ParcelRecord | null>(null);
+  // Bulk Move popup
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
 
-  // Hold-and-hover drag-to-select state
+  // Hold-and-hover drag-to-select + strict swipe/scroll guards
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [isDragSelecting, setIsDragSelecting] = useState(false);
   const isDragSelectingRef = useRef(false);
+  const isScrollingRef = useRef(false);
+  const didSwipeRef = useRef(false);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const scrollSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toggledInGestureRef = useRef<Set<string>>(new Set());
   const listContainerRef = useRef<View>(null);
   const flatListWrapRef = useRef<View>(null);
@@ -548,6 +399,24 @@ export default function FileExplorerScreen() {
   const itemLayoutsRef = useRef<ItemLayoutEntry[]>([]);
   const listRef = useRef<FlatList<TableListItem>>(null);
   const fabScale = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    return () => {
+      if (scrollSettleTimerRef.current) {
+        clearTimeout(scrollSettleTimerRef.current);
+      }
+    };
+  }, []);
+
+  const markScrollEndedSoon = useCallback(() => {
+    if (scrollSettleTimerRef.current) {
+      clearTimeout(scrollSettleTimerRef.current);
+    }
+    scrollSettleTimerRef.current = setTimeout(() => {
+      isScrollingRef.current = false;
+      scrollSettleTimerRef.current = null;
+    }, 160);
+  }, []);
 
   const exitSelectionMode = useCallback(() => {
     setSelectionMode(false);
@@ -572,7 +441,6 @@ export default function FileExplorerScreen() {
     setSelectedCourier('ALL');
     setSearch('');
     setSearchOpen(false);
-    setExpandedRowIds({});
     exitSelectionMode();
     scrollOffsetRef.current = 0;
   }, [activeListType, activeFolderId, viewingUnfiled, exitSelectionMode]);
@@ -732,10 +600,6 @@ export default function FileExplorerScreen() {
   ]);
 
   itemLayoutsRef.current = itemLayouts;
-  const hasAnyExpandedRow = useMemo(
-    () => Object.values(expandedRowIds).some(Boolean),
-    [expandedRowIds]
-  );
 
   const toggleParcelSelection = useCallback((id: string) => {
     setSelectedIds((prev) => {
@@ -751,21 +615,28 @@ export default function FileExplorerScreen() {
 
   const handlePressRow = useCallback(
     (id: string) => {
+      // Strictly ignore taps triggered during or right after a swipe/scroll
+      if (isScrollingRef.current || didSwipeRef.current || isDragSelectingRef.current) {
+        return;
+      }
       if (selectionMode) {
         toggleParcelSelection(id);
         return;
       }
-      setExpandedRowIds((prev) => ({ ...prev, [id]: !prev[id] }));
+      router.push({ pathname: '/parcel/[id]', params: { id } });
     },
-    [selectionMode, toggleParcelSelection]
+    [selectionMode, toggleParcelSelection, router]
   );
 
   const handleLongPressRow = useCallback((id: string) => {
+    // Strictly ignore long-press fired while swiping/scrolling
+    if (isScrollingRef.current || didSwipeRef.current) {
+      return;
+    }
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     flatListWrapRef.current?.measureInWindow((_x, y) => {
       listContainerTopRef.current = y;
     });
-    setExpandedRowIds({});
     setSelectionMode(true);
     setIsDragSelecting(true);
     isDragSelectingRef.current = true;
@@ -793,9 +664,23 @@ export default function FileExplorerScreen() {
     });
   }, []);
 
+  const handleListTouchStart = useCallback((e: GestureResponderEvent) => {
+    touchStartRef.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+    didSwipeRef.current = false;
+  }, []);
+
   const handleListTouchMove = useCallback((e: GestureResponderEvent) => {
-    if (!isDragSelectingRef.current) return;
+    const pageX = e.nativeEvent.pageX;
     const pageY = e.nativeEvent.pageY;
+
+    if (!isDragSelectingRef.current) {
+      const start = touchStartRef.current;
+      if (start && (Math.abs(pageX - start.x) > 10 || Math.abs(pageY - start.y) > 10)) {
+        didSwipeRef.current = true;
+      }
+      return;
+    }
+
     const contentY =
       pageY - listContainerTopRef.current + scrollOffsetRef.current - listHeaderHeightRef.current;
     if (contentY < 0) return;
@@ -821,10 +706,16 @@ export default function FileExplorerScreen() {
   }, []);
 
   const handleListTouchEnd = useCallback(() => {
+    touchStartRef.current = null;
     if (isDragSelectingRef.current) {
       isDragSelectingRef.current = false;
       setIsDragSelecting(false);
       toggledInGestureRef.current.clear();
+    }
+    if (didSwipeRef.current) {
+      setTimeout(() => {
+        didSwipeRef.current = false;
+      }, 120);
     }
   }, []);
 
@@ -948,42 +839,12 @@ export default function FileExplorerScreen() {
     );
   }, [selectedIds, removeParcelsBulk, exitSelectionMode]);
 
-  const handleDeleteSingle = useCallback(
-    (parcel: ParcelRecord) => {
-      Alert.alert('Delete Item', `Remove ${parcel.trackingNumber}?`, [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void removeParcel(parcel.id).then(() => {
-              setExpandedRowIds((prev) => {
-                const next = { ...prev };
-                delete next[parcel.id];
-                return next;
-              });
-            });
-          },
-        },
-      ]);
-    },
-    [removeParcel]
-  );
-
   const handleToggleSelectAll = useCallback(() => {
     const allIds = filteredParcels.map((p) => p.id);
     if (allIds.length === 0) return;
     setSelectedIds((prev) => (prev.size === allIds.length ? new Set() : new Set(allIds)));
   }, [filteredParcels]);
 
-  const handleEdit = useCallback(
-    (id: string) => router.push({ pathname: '/organizer/[id]', params: { id } }),
-    [router]
-  );
-  const handleOpenDetails = useCallback(
-    (id: string) => router.push({ pathname: '/parcel/[id]', params: { id } }),
-    [router]
-  );
   const handlePhotoPress = useCallback(
     (id: string, hasImage: boolean) => {
       if (hasImage) router.push({ pathname: '/viewer/[id]', params: { id } });
@@ -1010,38 +871,25 @@ export default function FileExplorerScreen() {
         <ParcelTableRow
           rowNumber={item.rowNumber}
           parcel={item.parcel}
-          folderPathLabel={currentPathString}
           timeHms={item.timeHms}
           hasImage={item.hasImage}
           selectionMode={selectionMode}
           isSelected={selectedIds.has(item.parcel.id)}
-          isExpanded={Boolean(expandedRowIds[item.parcel.id])}
           onPressRow={handlePressRow}
           onLongPressRow={handleLongPressRow}
           onStartDragFromCheckbox={handleStartDragFromCheckbox}
           onPhotoPress={handlePhotoPress}
-          onEdit={handleEdit}
-          onOpenDetails={handleOpenDetails}
-          onOpenOrganize={setOrganizeTarget}
-          onCopySingle={handleCopySingle}
-          onDeleteSingle={handleDeleteSingle}
         />
       );
     },
     [
       handleToggleDate,
-      currentPathString,
       selectionMode,
       selectedIds,
-      expandedRowIds,
       handlePressRow,
       handleLongPressRow,
       handleStartDragFromCheckbox,
       handlePhotoPress,
-      handleEdit,
-      handleOpenDetails,
-      handleCopySingle,
-      handleDeleteSingle,
     ]
   );
 
@@ -1385,6 +1233,7 @@ export default function FileExplorerScreen() {
               listContainerTopRef.current = y;
             });
           }}
+          onTouchStart={handleListTouchStart}
           onTouchMove={handleListTouchMove}
           onTouchEnd={handleListTouchEnd}
           onTouchCancel={handleListTouchEnd}
@@ -1472,7 +1321,23 @@ export default function FileExplorerScreen() {
               keyExtractor={(item) => item.id}
               renderItem={renderItem}
               scrollEnabled={!isDragSelecting}
-              getItemLayout={hasAnyExpandedRow ? undefined : getItemLayout}
+              getItemLayout={getItemLayout}
+              onScrollBeginDrag={() => {
+                if (scrollSettleTimerRef.current) {
+                  clearTimeout(scrollSettleTimerRef.current);
+                  scrollSettleTimerRef.current = null;
+                }
+                isScrollingRef.current = true;
+              }}
+              onScrollEndDrag={markScrollEndedSoon}
+              onMomentumScrollBegin={() => {
+                if (scrollSettleTimerRef.current) {
+                  clearTimeout(scrollSettleTimerRef.current);
+                  scrollSettleTimerRef.current = null;
+                }
+                isScrollingRef.current = true;
+              }}
+              onMomentumScrollEnd={markScrollEndedSoon}
               onScroll={(e) => {
                 scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
               }}
@@ -1480,7 +1345,7 @@ export default function FileExplorerScreen() {
               initialNumToRender={34}
               maxToRenderPerBatch={18}
               windowSize={5}
-              removeClippedSubviews={Platform.OS === 'android' && !hasAnyExpandedRow && !isDragSelecting}
+              removeClippedSubviews={Platform.OS === 'android' && !isDragSelecting}
               contentContainerStyle={
                 flatItems.length === 0 ? styles.emptyContainer : styles.listContent
               }
@@ -1638,33 +1503,6 @@ export default function FileExplorerScreen() {
           } catch (err) {
             Alert.alert('Cannot move folder', err instanceof Error ? err.message : 'Invalid destination.');
           }
-        }}
-      />
-
-      {/* Single-Item Organize Popup */}
-      <FolderPickerPopup
-        visible={organizeTarget !== null}
-        title="Organize to Folder"
-        subtitle={organizeTarget?.trackingNumber}
-        listType={organizeTarget?.listType ?? activeListType}
-        folders={folders}
-        selectedFolderId={organizeTarget?.folderId ?? null}
-        folderCounts={folderCounts}
-        createParentId={activeFolder?.id ?? null}
-        rootLabel="Unfiled (No Folder)"
-        rootSubtitle="Keep outside any folder"
-        onClose={() => setOrganizeTarget(null)}
-        onSelect={async (folderId) => {
-          if (organizeTarget) {
-            await assignParcelFolder(organizeTarget.id, folderId);
-          }
-        }}
-        onCreateFolder={async (name, anyCourier, parentId) => {
-          return createFolder(name, organizeTarget?.listType ?? activeListType, {
-            parentId: parentId ?? null,
-            anyCourier,
-            setActive: false,
-          });
         }}
       />
 
@@ -1961,7 +1799,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   rowSelected: { backgroundColor: '#ECFDF5' },
-  rowExpanded: { backgroundColor: '#F8FAFC' },
   checkboxCol: { width: 28, alignItems: 'center', justifyContent: 'center' },
   numText: {
     width: 28,
@@ -1989,48 +1826,6 @@ const styles = StyleSheet.create({
   timeCol: { width: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 3 },
   timeText: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 9.5, color: '#475569' },
   syncDot: { width: 5, height: 5, borderRadius: 2.5 },
-  expandedCard: {
-    backgroundColor: '#F8FAFC',
-    borderBottomWidth: 1,
-    borderBottomColor: '#CBD5E1',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 10,
-  },
-  expandedGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  expandedFieldFull: { width: '100%', gap: 1 },
-  expandedFieldHalf: { width: '48%', gap: 1 },
-  expandedLabel: { fontFamily: 'Inter_600SemiBold', fontSize: 9.5, letterSpacing: 0.4, color: '#64748B' },
-  expandedValue: { fontFamily: 'Inter_500Medium', fontSize: 11.5, color: '#0F172A' },
-  expandedValueMono: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 11.5, color: '#0F172A' },
-  expandedActionsRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
-  expandedActionPrimary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: '#10B981',
-  },
-  expandedActionPrimaryText: { fontFamily: 'Inter_700Bold', fontSize: 11, color: '#002113' },
-  expandedActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-  },
-  expandedActionDelete: { borderColor: '#FECACA', backgroundColor: '#FEF2F2', paddingHorizontal: 8 },
-  expandedActionText: { fontFamily: 'Inter_600SemiBold', fontSize: 10.5, color: '#334155' },
   fabWrap: { position: 'absolute', right: 16, zIndex: 45 },
   fabButton: {
     width: 52,
