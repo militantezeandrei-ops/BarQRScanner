@@ -610,7 +610,7 @@ export default function PersonalDashboardPage() {
                 {isSupabaseConfigured ? 'Synced' : 'Offline Preview'}
               </span>
             </div>
-            <h1 className="text-xl font-semibold">ScanTrack</h1>
+            <h1 className="text-xl font-semibold">ZDM</h1>
           </div>
 
           <button

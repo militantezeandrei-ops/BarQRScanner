@@ -93,7 +93,7 @@ function syncDotColor(status: SyncStatus): string {
   }
 }
 
-const FolderGridCard = React.memo(function FolderGridCard({
+const FolderListRow = React.memo(function FolderListRow({
   folder,
   subfolderCount,
   totalCount,
@@ -109,14 +109,11 @@ const FolderGridCard = React.memo(function FolderGridCard({
   onManage: (folder: FolderRecord) => void;
 }) {
   const accentColor = isRefundList ? '#DC2626' : '#047857';
-  const accentBg = isRefundList ? '#FEF2F2' : '#ECFDF5';
-  const accentBorder = isRefundList ? '#FECACA' : '#A7F3D0';
-
   const summaryParts: string[] = [];
   if (subfolderCount > 0) {
     summaryParts.push(`${subfolderCount} folder${subfolderCount === 1 ? '' : 's'}`);
   }
-  summaryParts.push(`${totalCount} item${totalCount === 1 ? '' : 's'}`);
+  summaryParts.push(`${totalCount}`);
 
   return (
     <Pressable
@@ -124,45 +121,31 @@ const FolderGridCard = React.memo(function FolderGridCard({
       onLongPress={() => onManage(folder)}
       accessibilityRole="button"
       accessibilityLabel={`Open folder ${folder.name}`}
-      style={[
-        styles.folderCard,
-        {
-          borderColor: accentBorder,
-        },
-      ]}
+      style={styles.folderListRow}
     >
-      <View style={styles.folderCardTopRow}>
-        <View style={[styles.folderIconBox, { backgroundColor: accentBg }]}>
-          <MaterialIcons name="folder" size={24} color={accentColor} />
-        </View>
-        <Pressable
-          onPress={(e) => {
-            e.stopPropagation();
-            onManage(folder);
-          }}
-          hitSlop={8}
-          accessibilityLabel={`Manage folder ${folder.name}`}
-          style={styles.folderMoreBtn}
-        >
-          <MaterialIcons name="more-vert" size={18} color="#64748B" />
-        </Pressable>
-      </View>
-
-      <Text style={styles.folderCardName} numberOfLines={2}>
-        {folder.name}
-      </Text>
-
-      <View style={styles.folderCardMetaRow}>
-        <Text style={styles.folderCardMeta} numberOfLines={1}>
-          {summaryParts.join(' · ')}
+      <MaterialIcons name="folder" size={22} color="#F5C542" />
+      <View style={styles.folderListMain}>
+        <Text style={styles.folderListName} numberOfLines={1}>
+          {folder.name}
         </Text>
       </View>
-
       {folder.anyCourier ? (
-        <View style={[styles.folderTag, { backgroundColor: accentBg }]}>
-          <Text style={[styles.folderTagText, { color: accentColor }]}>Any Courier</Text>
-        </View>
+        <View style={[styles.folderListAnyDot, { backgroundColor: accentColor }]} />
       ) : null}
+      <Text style={styles.folderListCount} numberOfLines={1}>
+        {summaryParts.join(' · ')}
+      </Text>
+      <Pressable
+        onPress={(e) => {
+          e.stopPropagation();
+          onManage(folder);
+        }}
+        hitSlop={8}
+        accessibilityLabel={`Manage folder ${folder.name}`}
+        style={styles.folderMoreBtn}
+      >
+        <MaterialIcons name="more-vert" size={18} color="#64748B" />
+      </Pressable>
     </Pressable>
   );
 });
@@ -358,6 +341,7 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
   isExpanded,
   onPressRow,
   onLongPressRow,
+  onStartDragFromCheckbox,
   onPhotoPress,
   onEdit,
   onOpenDetails,
@@ -375,6 +359,7 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
   isExpanded: boolean;
   onPressRow: (id: string) => void;
   onLongPressRow: (id: string) => void;
+  onStartDragFromCheckbox: (id: string) => void;
   onPhotoPress: (id: string, hasImage: boolean) => void;
   onEdit: (id: string) => void;
   onOpenDetails: (id: string) => void;
@@ -390,7 +375,7 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
       <Pressable
         onPress={() => onPressRow(parcel.id)}
         onLongPress={() => onLongPressRow(parcel.id)}
-        delayLongPress={280}
+        delayLongPress={260}
         accessibilityRole="button"
         accessibilityState={{
           selected: selectionMode ? isSelected : undefined,
@@ -403,13 +388,20 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
         ]}
       >
         {selectionMode ? (
-          <View style={styles.checkboxCol}>
+          <Pressable
+            onPressIn={(e) => {
+              e.stopPropagation();
+              onStartDragFromCheckbox(parcel.id);
+            }}
+            hitSlop={6}
+            style={styles.checkboxCol}
+          >
             <MaterialIcons
               name={isSelected ? 'check-box' : 'check-box-outline-blank'}
-              size={16}
+              size={17}
               color={isSelected ? '#047857' : '#94A3B8'}
             />
-          </View>
+          </Pressable>
         ) : (
           <Text allowFontScaling={false} numberOfLines={1} style={styles.numText}>
             {rowNumber}
@@ -442,17 +434,6 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
             style={styles.trackingText}
           >
             {parcel.trackingNumber}
-          </Text>
-        </View>
-
-        <View style={styles.skuCol}>
-          <Text
-            allowFontScaling={false}
-            numberOfLines={1}
-            ellipsizeMode="tail"
-            style={parcel.sku ? styles.skuText : styles.skuEmptyText}
-          >
-            {parcel.sku || '—'}
           </Text>
         </View>
 
@@ -560,7 +541,9 @@ export default function FileExplorerScreen() {
   const isDragSelectingRef = useRef(false);
   const toggledInGestureRef = useRef<Set<string>>(new Set());
   const listContainerRef = useRef<View>(null);
+  const flatListWrapRef = useRef<View>(null);
   const listContainerTopRef = useRef<number>(0);
+  const listHeaderHeightRef = useRef<number>(0);
   const scrollOffsetRef = useRef<number>(0);
   const itemLayoutsRef = useRef<ItemLayoutEntry[]>([]);
   const listRef = useRef<FlatList<TableListItem>>(null);
@@ -779,7 +762,7 @@ export default function FileExplorerScreen() {
 
   const handleLongPressRow = useCallback((id: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    listContainerRef.current?.measureInWindow((_x, y) => {
+    flatListWrapRef.current?.measureInWindow((_x, y) => {
       listContainerTopRef.current = y;
     });
     setExpandedRowIds({});
@@ -795,10 +778,26 @@ export default function FileExplorerScreen() {
     });
   }, []);
 
+  const handleStartDragFromCheckbox = useCallback((id: string) => {
+    flatListWrapRef.current?.measureInWindow((_x, y) => {
+      listContainerTopRef.current = y;
+    });
+    setIsDragSelecting(true);
+    isDragSelectingRef.current = true;
+    toggledInGestureRef.current = new Set([id]);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
   const handleListTouchMove = useCallback((e: GestureResponderEvent) => {
     if (!isDragSelectingRef.current) return;
     const pageY = e.nativeEvent.pageY;
-    const contentY = pageY - listContainerTopRef.current + scrollOffsetRef.current;
+    const contentY =
+      pageY - listContainerTopRef.current + scrollOffsetRef.current - listHeaderHeightRef.current;
     if (contentY < 0) return;
 
     const layouts = itemLayoutsRef.current;
@@ -1019,6 +1018,7 @@ export default function FileExplorerScreen() {
           isExpanded={Boolean(expandedRowIds[item.parcel.id])}
           onPressRow={handlePressRow}
           onLongPressRow={handleLongPressRow}
+          onStartDragFromCheckbox={handleStartDragFromCheckbox}
           onPhotoPress={handlePhotoPress}
           onEdit={handleEdit}
           onOpenDetails={handleOpenDetails}
@@ -1036,6 +1036,7 @@ export default function FileExplorerScreen() {
       expandedRowIds,
       handlePressRow,
       handleLongPressRow,
+      handleStartDragFromCheckbox,
       handlePhotoPress,
       handleEdit,
       handleOpenDetails,
@@ -1061,6 +1062,10 @@ export default function FileExplorerScreen() {
   const showPendingDot = isSupabaseConfigured && pendingCount > 0;
   const accentColor = isRefundList ? '#EF4444' : '#10B981';
   const accentText = isRefundList ? '#FFFFFF' : '#002113';
+  const hasSubfoldersHeader = isInsideDirectory && !viewingUnfiled && childFolders.length > 0;
+  if (!hasSubfoldersHeader) {
+    listHeaderHeightRef.current = 0;
+  }
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-light-surface">
@@ -1138,102 +1143,92 @@ export default function FileExplorerScreen() {
           </View>
         </View>
 
-        {/* Sticky Breadcrumb Navigation Path */}
-        {isInsideDirectory ? (
-          <View className="flex-row items-center justify-between gap-2">
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              className="flex-1 -mx-1"
-              contentContainerStyle={styles.breadcrumbScroll}
+        {/* Sticky Windows Explorer–Style File Path Bar */}
+        <View style={styles.pathBarRow}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.pathBarBox}
+            contentContainerStyle={styles.pathBarContent}
+          >
+            <MaterialIcons name="folder" size={16} color="#F5C542" />
+            <MaterialIcons name="chevron-right" size={14} color="#94A3B8" />
+            <Pressable
+              onPress={() => handleNavigateFolder(null)}
+              hitSlop={4}
+              style={styles.pathSegmentBtn}
             >
-              <Pressable
-                onPress={() => handleNavigateFolder(null)}
-                style={styles.breadcrumbChip}
+              <Text
+                style={[
+                  styles.pathSegmentText,
+                  !isInsideDirectory && styles.pathSegmentCurrent,
+                ]}
               >
-                <MaterialIcons name="home" size={14} color="#334155" />
-                <Text style={styles.breadcrumbText}>Home</Text>
-              </Pressable>
+                {isRefundList ? 'Refund/Cancel' : 'Scans'}
+              </Text>
+            </Pressable>
 
-              {viewingUnfiled ? (
-                <>
-                  <MaterialIcons name="chevron-right" size={16} color="#94A3B8" />
-                  <View style={[styles.breadcrumbChip, styles.breadcrumbChipActive]}>
-                    <Text style={styles.breadcrumbActiveText}>Unfiled</Text>
-                  </View>
-                </>
-              ) : (
-                breadcrumb.map((node, idx) => {
-                  const isLast = idx === breadcrumb.length - 1;
-                  return (
-                    <React.Fragment key={node.id}>
-                      <MaterialIcons name="chevron-right" size={16} color="#94A3B8" />
-                      <Pressable
-                        onPress={() => {
-                          if (!isLast) handleNavigateFolder(node.id);
-                        }}
+            {viewingUnfiled ? (
+              <>
+                <MaterialIcons name="chevron-right" size={14} color="#94A3B8" />
+                <Text style={[styles.pathSegmentText, styles.pathSegmentCurrent]}>
+                  Unfiled
+                </Text>
+              </>
+            ) : (
+              breadcrumb.map((node, idx) => {
+                const isLast = idx === breadcrumb.length - 1;
+                return (
+                  <React.Fragment key={node.id}>
+                    <MaterialIcons name="chevron-right" size={14} color="#94A3B8" />
+                    <Pressable
+                      onPress={() => {
+                        if (!isLast) handleNavigateFolder(node.id);
+                      }}
+                      hitSlop={4}
+                      style={styles.pathSegmentBtn}
+                    >
+                      <Text
+                        numberOfLines={1}
                         style={[
-                          styles.breadcrumbChip,
-                          isLast && {
-                            backgroundColor: isRefundList ? '#FEF2F2' : '#ECFDF5',
-                            borderColor: isRefundList ? '#FECACA' : '#A7F3D0',
-                          },
+                          styles.pathSegmentText,
+                          isLast && styles.pathSegmentCurrent,
                         ]}
                       >
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.breadcrumbText,
-                            isLast && {
-                              color: isRefundList ? '#991B1B' : '#065F46',
-                              fontFamily: 'Inter_700Bold',
-                            },
-                          ]}
-                        >
-                          {node.name}
-                        </Text>
-                      </Pressable>
-                    </React.Fragment>
-                  );
-                })
-              )}
-            </ScrollView>
+                        {node.name}
+                      </Text>
+                    </Pressable>
+                  </React.Fragment>
+                );
+              })
+            )}
+          </ScrollView>
 
+          {activeFolder ? (
             <View className="flex-row items-center gap-1 shrink-0">
-              {activeFolder ? (
-                <>
-                  <Pressable
-                    onPress={() => router.push('/(tabs)/scanner')}
-                    style={{ backgroundColor: accentColor }}
-                    className="flex-row items-center gap-1 px-2.5 py-1 rounded-full active:opacity-85"
-                  >
-                    <MaterialIcons name="qr-code-scanner" size={13} color={accentText} />
-                    <Text style={{ color: accentText }} className="font-semibold text-[11px]">
-                      Scan
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      setManagedFolder(activeFolder);
-                      setFolderModalMode('manage');
-                    }}
-                    hitSlop={6}
-                    style={styles.headerMiniIconBtn}
-                  >
-                    <MaterialIcons name="more-vert" size={16} color="#334155" />
-                  </Pressable>
-                </>
-              ) : null}
+              <Pressable
+                onPress={() => router.push('/(tabs)/scanner')}
+                style={{ backgroundColor: accentColor }}
+                className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-full active:opacity-85"
+              >
+                <MaterialIcons name="qr-code-scanner" size={13} color={accentText} />
+                <Text style={{ color: accentText }} className="font-semibold text-[11px]">
+                  Scan
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setManagedFolder(activeFolder);
+                  setFolderModalMode('manage');
+                }}
+                hitSlop={6}
+                style={styles.headerMiniIconBtn}
+              >
+                <MaterialIcons name="more-vert" size={16} color="#334155" />
+              </Pressable>
             </View>
-          </View>
-        ) : (
-          <View className="flex-row items-center gap-1.5">
-            <MaterialIcons name="home" size={14} color="#64748B" />
-            <Text style={styles.rootHintText}>
-              Main Directory · {childFolders.length} folder{childFolders.length === 1 ? '' : 's'}
-            </Text>
-          </View>
-        )}
+          ) : null}
+        </View>
 
         {/* Search & Courier Filter (only inside a folder) */}
         {isInsideDirectory && (searchOpen || search.length > 0) ? (
@@ -1349,9 +1344,9 @@ export default function FileExplorerScreen() {
               </Text>
             </View>
           ) : (
-            <View style={styles.folderGrid}>
+            <View style={styles.folderListWrap}>
               {childFolders.map((folder) => (
-                <FolderGridCard
+                <FolderListRow
                   key={folder.id}
                   folder={folder}
                   subfolderCount={treeStats.subfolderCounts[folder.id] ?? 0}
@@ -1368,17 +1363,14 @@ export default function FileExplorerScreen() {
               {unfiledCount > 0 ? (
                 <Pressable
                   onPress={() => setViewingUnfiled(true)}
-                  style={[styles.folderCard, styles.unfiledCard]}
+                  style={styles.folderListRow}
                 >
-                  <View style={styles.folderCardTopRow}>
-                    <View style={[styles.folderIconBox, { backgroundColor: '#F1F5F9' }]}>
-                      <MaterialIcons name="inbox" size={24} color="#475569" />
-                    </View>
+                  <MaterialIcons name="inbox" size={21} color="#64748B" />
+                  <View style={styles.folderListMain}>
+                    <Text style={styles.folderListName}>Unfiled</Text>
                   </View>
-                  <Text style={styles.folderCardName}>Unfiled</Text>
-                  <Text style={styles.folderCardMeta}>
-                    {unfiledCount} item{unfiledCount === 1 ? '' : 's'}
-                  </Text>
+                  <Text style={styles.folderListCount}>{unfiledCount}</Text>
+                  <MaterialIcons name="chevron-right" size={18} color="#94A3B8" />
                 </Pressable>
               ) : null}
             </View>
@@ -1446,7 +1438,7 @@ export default function FileExplorerScreen() {
             </View>
           ) : null}
 
-          {/* Table Column Header */}
+          {/* Table Column Header: # | IMG | TRACKING CODE | COURIER | TIME */}
           <View style={styles.tableHeader}>
             <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderNum]}>
               {selectionMode ? '✓' : '#'}
@@ -1455,10 +1447,7 @@ export default function FileExplorerScreen() {
               IMG
             </Text>
             <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderCode]}>
-              TRACKING
-            </Text>
-            <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderSku]}>
-              SKU
+              TRACKING CODE
             </Text>
             <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderCourier]}>
               COURIER
@@ -1468,33 +1457,43 @@ export default function FileExplorerScreen() {
             </Text>
           </View>
 
-          <FlatList
-            ref={listRef}
-            data={flatItems}
-            keyExtractor={(item) => item.id}
-            renderItem={renderItem}
-            scrollEnabled={!isDragSelecting}
-            getItemLayout={hasAnyExpandedRow ? undefined : getItemLayout}
-            onScroll={(e) => {
-              scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+          <View
+            ref={flatListWrapRef}
+            onLayout={() => {
+              flatListWrapRef.current?.measureInWindow((_x, y) => {
+                listContainerTopRef.current = y;
+              });
             }}
-            scrollEventThrottle={16}
-            initialNumToRender={34}
-            maxToRenderPerBatch={18}
-            windowSize={5}
-            removeClippedSubviews={Platform.OS === 'android' && !hasAnyExpandedRow && !isDragSelecting}
-            contentContainerStyle={
-              flatItems.length === 0 ? styles.emptyContainer : styles.listContent
-            }
-            ListHeaderComponent={
-              !viewingUnfiled && childFolders.length > 0 ? (
-                <View style={styles.subfolderSection}>
-                  <Text style={styles.subfolderSectionTitle}>
-                    SUBFOLDERS ({childFolders.length})
-                  </Text>
-                  <View style={styles.folderGrid}>
+            className="flex-1"
+          >
+            <FlatList
+              ref={listRef}
+              data={flatItems}
+              keyExtractor={(item) => item.id}
+              renderItem={renderItem}
+              scrollEnabled={!isDragSelecting}
+              getItemLayout={hasAnyExpandedRow ? undefined : getItemLayout}
+              onScroll={(e) => {
+                scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+              }}
+              scrollEventThrottle={16}
+              initialNumToRender={34}
+              maxToRenderPerBatch={18}
+              windowSize={5}
+              removeClippedSubviews={Platform.OS === 'android' && !hasAnyExpandedRow && !isDragSelecting}
+              contentContainerStyle={
+                flatItems.length === 0 ? styles.emptyContainer : styles.listContent
+              }
+              ListHeaderComponent={
+                hasSubfoldersHeader ? (
+                  <View
+                    style={styles.subfolderSection}
+                    onLayout={(e) => {
+                      listHeaderHeightRef.current = e.nativeEvent.layout.height;
+                    }}
+                  >
                     {childFolders.map((sub) => (
-                      <FolderGridCard
+                      <FolderListRow
                         key={sub.id}
                         folder={sub}
                         subfolderCount={treeStats.subfolderCounts[sub.id] ?? 0}
@@ -1508,9 +1507,8 @@ export default function FileExplorerScreen() {
                       />
                     ))}
                   </View>
-                </View>
-              ) : null
-            }
+                ) : null
+              }
             ListEmptyComponent={
               <View style={styles.emptyFolderBody}>
                 <MaterialIcons name="qr-code-scanner" size={28} color="#94A3B8" />
@@ -1538,6 +1536,7 @@ export default function FileExplorerScreen() {
               </View>
             }
           />
+          </View>
         </View>
       )}
 
@@ -1713,36 +1712,38 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#FFFFFF',
   },
-  breadcrumbScroll: {
+  pathBarRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
-    paddingHorizontal: 4,
+    gap: 6,
   },
-  breadcrumbChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: '#F1F5F9',
+  pathBarBox: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  breadcrumbChipActive: {
-    backgroundColor: '#E2E8F0',
     borderColor: '#CBD5E1',
+    borderRadius: 6,
   },
-  breadcrumbText: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 11.5,
-    color: '#334155',
-    maxWidth: 140,
+  pathBarContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    gap: 3,
   },
-  breadcrumbActiveText: {
+  pathSegmentBtn: {
+    paddingHorizontal: 3,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  pathSegmentText: {
+    fontFamily: 'Inter_500Medium',
+    fontSize: 12.5,
+    color: '#475569',
+    maxWidth: 160,
+  },
+  pathSegmentCurrent: {
     fontFamily: 'Inter_700Bold',
-    fontSize: 11.5,
     color: '#0F172A',
   },
   headerMiniIconBtn: {
@@ -1755,48 +1756,45 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rootHintText: {
-    fontFamily: 'Inter_500Medium',
-    fontSize: 11.5,
-    color: '#64748B',
-  },
   rootGridContent: {
-    padding: 12,
     paddingBottom: 152,
     flexGrow: 1,
   },
-  folderGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  folderCard: {
-    width: '48.4%',
+  folderListWrap: {
     backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderRadius: 14,
-    padding: 12,
-    gap: 6,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#E2E8F0',
   },
-  unfiledCard: {
-    borderColor: '#CBD5E1',
-  },
-  folderCardTopRow: {
+  folderListRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#E2E8F0',
   },
-  folderIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
+  folderListMain: {
+    flex: 1,
+    minWidth: 0,
+  },
+  folderListName: {
+    fontFamily: 'Inter_500Medium',
+    fontSize: 14,
+    color: '#0F172A',
+  },
+  folderListAnyDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    flexShrink: 0,
+  },
+  folderListCount: {
+    fontFamily: 'JetBrainsMono_500Medium',
+    fontSize: 11,
+    color: '#64748B',
+    marginRight: 2,
   },
   folderMoreBtn: {
     width: 28,
@@ -1805,44 +1803,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  folderCardName: {
-    fontFamily: 'Inter_700Bold',
-    fontSize: 13.5,
-    lineHeight: 17,
-    color: '#0F172A',
-  },
-  folderCardMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  folderCardMeta: {
-    fontFamily: 'Inter_500Medium',
-    fontSize: 11,
-    color: '#64748B',
-  },
-  folderTag: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  folderTagText: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 9.5,
-  },
   subfolderSection: {
-    padding: 10,
-    gap: 8,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-  },
-  subfolderSectionTitle: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 10,
-    letterSpacing: 0.5,
-    color: '#64748B',
+    borderBottomColor: '#CBD5E1',
   },
   emptyExplorer: {
     flex: 1,
@@ -1960,12 +1924,11 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
     color: '#475569',
   },
-  colHeaderNum: { width: 26, textAlign: 'center' },
-  colHeaderImg: { width: 22, textAlign: 'center' },
-  colHeaderCode: { flex: 1, paddingLeft: 4 },
-  colHeaderSku: { width: 58, paddingHorizontal: 3 },
-  colHeaderCourier: { width: 66, textAlign: 'center' },
-  colHeaderTime: { width: 50, textAlign: 'right' },
+  colHeaderNum: { width: 28, textAlign: 'center' },
+  colHeaderImg: { width: 24, textAlign: 'center' },
+  colHeaderCode: { flex: 1, paddingLeft: 5 },
+  colHeaderCourier: { width: 78, textAlign: 'center' },
+  colHeaderTime: { width: 54, textAlign: 'right' },
   listContent: { paddingBottom: 152 },
   emptyContainer: { paddingBottom: 152, flexGrow: 1 },
   sectionHeader: {
@@ -1999,18 +1962,18 @@ const styles = StyleSheet.create({
   },
   rowSelected: { backgroundColor: '#ECFDF5' },
   rowExpanded: { backgroundColor: '#F8FAFC' },
-  checkboxCol: { width: 26, alignItems: 'center', justifyContent: 'center' },
+  checkboxCol: { width: 28, alignItems: 'center', justifyContent: 'center' },
   numText: {
-    width: 26,
+    width: 28,
     fontFamily: 'JetBrainsMono_500Medium',
-    fontSize: 9.5,
+    fontSize: 10,
     color: '#64748B',
     textAlign: 'center',
   },
-  imgCol: { width: 22, alignItems: 'center', justifyContent: 'center' },
+  imgCol: { width: 24, alignItems: 'center', justifyContent: 'center' },
   photoBtn: {
-    width: 17,
-    height: 17,
+    width: 18,
+    height: 18,
     borderRadius: 4,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2018,16 +1981,13 @@ const styles = StyleSheet.create({
   },
   photoBtnSaved: { backgroundColor: '#ECFDF5', borderColor: 'rgba(16, 185, 129, 0.35)' },
   photoBtnEmpty: { backgroundColor: '#F1F5F9', borderColor: '#E2E8F0' },
-  codeCol: { flex: 1, minWidth: 0, paddingLeft: 4, paddingRight: 3 },
-  trackingText: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 9.8, color: '#0F172A' },
-  skuCol: { width: 58, paddingHorizontal: 3 },
-  skuText: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 9, color: '#0F172A' },
-  skuEmptyText: { fontFamily: 'Inter_400Regular', fontSize: 9, color: '#94A3B8' },
-  courierCol: { width: 66, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
-  courierBadge: { paddingHorizontal: 4, paddingVertical: 1, borderRadius: 4, borderWidth: 1, maxWidth: '100%' },
-  courierText: { fontFamily: 'Inter_600SemiBold', fontSize: 8.5 },
-  timeCol: { width: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 3 },
-  timeText: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 9, color: '#475569' },
+  codeCol: { flex: 1, minWidth: 0, paddingLeft: 5, paddingRight: 4 },
+  trackingText: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 10.5, color: '#0F172A' },
+  courierCol: { width: 78, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
+  courierBadge: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4, borderWidth: 1, maxWidth: '100%' },
+  courierText: { fontFamily: 'Inter_600SemiBold', fontSize: 9 },
+  timeCol: { width: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 3 },
+  timeText: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 9.5, color: '#475569' },
   syncDot: { width: 5, height: 5, borderRadius: 2.5 },
   expandedCard: {
     backgroundColor: '#F8FAFC',

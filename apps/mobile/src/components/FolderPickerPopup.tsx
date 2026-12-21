@@ -222,8 +222,8 @@ export function FolderPickerPopup({
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.headerLeft}>
-              <View style={[styles.headerIcon, { backgroundColor: accentTintBg }]}>
-                <MaterialIcons name="folder-open" size={19} color={accentIconColor} />
+              <View style={[styles.headerIcon, { backgroundColor: '#FEF9C3' }]}>
+                <MaterialIcons name="folder-open" size={19} color="#CA8A04" />
               </View>
               <View style={styles.headerTextCol}>
                 <Text style={styles.title} numberOfLines={1}>
@@ -342,7 +342,7 @@ export function FolderPickerPopup({
                       <MaterialIcons
                         name={isSelected ? 'folder-open' : 'folder'}
                         size={19}
-                        color={isSelected ? accentIconColor : '#64748B'}
+                        color="#EAB308"
                       />
                       <View style={styles.optionTextCol}>
                         <Text

@@ -135,7 +135,7 @@ export function DynamicIslandBar({
                 <QrCode className="w-4 h-4 text-[#002113]" />
               </div>
               <span className="hidden sm:inline text-xs font-semibold tracking-tight text-dark-on-surface">
-                ScanTrack
+                ZDM
               </span>
               <span
                 title={

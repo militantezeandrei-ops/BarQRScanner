@@ -15,7 +15,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'ScanTrack Admin Dashboard — Parcel & Batch Operations',
+  title: 'ZDM — Parcel & Batch Operations',
   description:
     'Warehouse parcel scanning operations dashboard connected to Supabase PostgreSQL & Storage.',
 };
