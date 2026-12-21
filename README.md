@@ -72,27 +72,74 @@ Both mobile and web work offline/demo-mode out of the box if `.env` keys are omi
 
 ## Run on Your Phone
 
-> **Note:** Because `react-native-vision-camera` and `@react-native-ml-kit/barcode-scanning` include native Android/iOS code, use a standalone APK or dev client build rather than Expo Go.
+> **Note:** Because `react-native-vision-camera` and the local `scan-beeper` module include native Android code, use a local build (below) or an EAS APK build rather than Expo Go.
 
-### Option A (Easiest): Standalone Android APK via EAS Cloud Build
+### Option A (Recommended — No EAS Cloud Limit): Local Android Builds
+
+#### Prerequisites
+- **Node.js 18+** (run `npm install` at the repository root)
+- **JDK 17** (recommended for Expo SDK 52 / React Native 0.76)
+- **Android Studio / Android SDK** with:
+  - Android SDK Platform 35
+  - Android SDK Build-Tools 35.0.0
+  - Android SDK Platform-Tools (`adb`)
+  - NDK (installed automatically by `sdkmanager`/Gradle matching `apps/mobile/android/build.gradle`)
+  - CMake 3.22.1
+- Environment variables: `JAVA_HOME` and `ANDROID_HOME` (the build script also auto-detects common install locations).
+- **Windows tips:**
+  - Install **Microsoft Visual C++ 2015–2022 Redistributable (x64)** so NativeWind's `lightningcss` loads cleanly during local builds.
+  - Keep the repository path short (e.g. `C:\dev\BarQRScanner`) to avoid the Windows 260-character CMake/Ninja path limit.
+- **Optional Supabase cloud sync:** If you want text-only sync baked into the APK, copy `apps/mobile/.env.example` → `apps/mobile/.env` and fill in `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` **before** building. (Offline Personal Mode works without `.env`.)
+
+#### Check your environment
 ```bash
-npm install -g eas-cli
-eas login
-npm --workspace=@scantrack/mobile run build:preview
+npm run mobile:doctor
 ```
-Scan the QR code or open the link from EAS on your Android phone to download and install the standalone APK.
 
-### Option B: Development Client APK (Live JS Reloading)
-`expo-dev-client` is configured so you can also build a development client APK:
+#### Build a Local Dev Client APK (live JS reloading via Metro)
 ```bash
-npm --workspace=@scantrack/mobile run build:dev
-```
-Install it on your phone and start Metro with `npm run mobile`.
+# Single-ABI fast build (arm64-v8a — most modern Android phones)
+npm run mobile:build:dev:fast
 
-### Option C: Local USB Android Build (JDK 17 + Android Studio/SDK)
+# Multi-ABI build (all architectures)
+npm run mobile:build:dev
+```
+Outputs `apps/mobile/builds/zdm-dev.apk`. Install it on your phone (`adb install -r apps/mobile/builds/zdm-dev.apk`), then start Metro with:
+```bash
+npm run mobile:dev
+```
+
+#### Build a Local Standalone Preview APK (no Metro server needed)
+```bash
+# Single-ABI fast build (arm64-v8a)
+npm run mobile:build:preview:fast
+
+# Multi-ABI build (all architectures)
+npm run mobile:build:preview
+```
+Outputs `apps/mobile/builds/zdm-preview.apk` with the JS bundle and NativeWind styles embedded.
+
+*(For a Play Store `.aab` bundle, run `npm --workspace=@scantrack/mobile run build:local:aab` -> `apps/mobile/builds/zdm-release.aab`.)*
+
+#### Direct USB Build & Run
 ```bash
 adb devices
 npm run mobile:android
+```
+
+---
+
+### Option B (Optional): EAS Cloud Builds
+If you still have EAS cloud build quota available:
+```bash
+npm install -g eas-cli
+eas login
+
+# Development Client APK
+npm --workspace=@scantrack/mobile run build:dev
+
+# Standalone Preview APK
+npm --workspace=@scantrack/mobile run build:preview
 ```
 
 ---

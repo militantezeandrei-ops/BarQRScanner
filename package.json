@@ -8,8 +8,15 @@
   ],
   "scripts": {
     "mobile": "npm --workspace=@scantrack/mobile run start",
+    "mobile:dev": "npm --workspace=@scantrack/mobile run start:dev",
     "mobile:android": "npm --workspace=@scantrack/mobile run android",
     "mobile:ios": "npm --workspace=@scantrack/mobile run ios",
+    "mobile:doctor": "npm --workspace=@scantrack/mobile run doctor:android",
+    "mobile:prebuild": "npm --workspace=@scantrack/mobile run prebuild:android",
+    "mobile:build:dev": "npm --workspace=@scantrack/mobile run build:local:dev",
+    "mobile:build:dev:fast": "npm --workspace=@scantrack/mobile run build:local:dev:fast",
+    "mobile:build:preview": "npm --workspace=@scantrack/mobile run build:local:preview",
+    "mobile:build:preview:fast": "npm --workspace=@scantrack/mobile run build:local:preview:fast",
     "web": "npm --workspace=@scantrack/web run dev",
     "web:build": "npm --workspace=@scantrack/web run build",
     "typecheck": "npm --workspace=@scantrack/shared run typecheck && npm --workspace=@scantrack/mobile run typecheck && npm --workspace=@scantrack/web run typecheck"
