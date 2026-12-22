@@ -39,7 +39,7 @@ export default function SplashScreen() {
       {/* Top status bar */}
       <View className="flex-row items-center justify-between pt-2">
         <Text className="font-mono text-xs text-dark-on-surface-variant">
-          SCANTRACK · V2.4.0
+          ZDM · V2.4.0
         </Text>
         <View className="flex-row items-center gap-1.5 px-2.5 py-1 rounded-full bg-dark-surface-container">
           <View className="w-2 h-2 rounded-full bg-emerald" />
@@ -56,7 +56,7 @@ export default function SplashScreen() {
         </View>
         <View className="items-center gap-1.5">
           <Text className="font-bold text-3xl text-dark-on-surface tracking-tight">
-            ScanTrack
+            ZDM
           </Text>
           <Text className="font-sans text-sm text-dark-on-surface-variant text-center max-w-[240px]">
             PH courier waybill scanner

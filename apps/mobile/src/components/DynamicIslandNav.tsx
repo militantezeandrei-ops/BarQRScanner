@@ -75,19 +75,15 @@ const NavPillButton = React.memo(function NavPillButton({
       : '#002113'
     : isScan
     ? isRefundMode
-      ? '#EF4444'
+      ? '#DC2626'
       : '#10B981'
-    : isRefund && isRefundMode
-    ? '#FCA5A5'
-    : '#CBD5E1';
+    : '#F8FAFC';
 
   const labelColor = focused
     ? useRedFill
       ? '#FFFFFF'
       : '#002113'
-    : isRefund && isRefundMode
-    ? '#FCA5A5'
-    : '#CBD5E1';
+    : '#F8FAFC';
 
   if (isScan) {
     return (
@@ -250,7 +246,7 @@ const styles = StyleSheet.create({
   island: {
     backgroundColor: 'rgba(11,15,20,0.96)',
     borderWidth: 1,
-    borderColor: '#1E293B',
+    borderColor: '#273244',
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 7,
@@ -283,20 +279,20 @@ const styles = StyleSheet.create({
     backgroundColor: '#10B981',
   },
   activePillRed: {
-    backgroundColor: '#EF4444',
+    backgroundColor: '#DC2626',
   },
   inactivePill: {
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: '#121821',
   },
   inactiveScannerRing: {
-    backgroundColor: 'rgba(16,185,129,0.10)',
-    borderColor: 'rgba(16,185,129,0.6)',
-    borderWidth: 1.5,
+    backgroundColor: '#1A222E',
+    borderColor: '#10B981',
+    borderWidth: 2,
   },
   inactiveRefundRing: {
-    backgroundColor: 'rgba(239,68,68,0.12)',
-    borderColor: 'rgba(239,68,68,0.6)',
-    borderWidth: 1.5,
+    backgroundColor: '#1A222E',
+    borderColor: '#DC2626',
+    borderWidth: 2,
   },
   iconWrap: {
     position: 'relative',
@@ -314,7 +310,7 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#EF4444',
+    backgroundColor: '#DC2626',
     borderWidth: 1,
     borderColor: '#0B0F14',
   },
