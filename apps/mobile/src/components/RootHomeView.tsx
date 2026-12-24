@@ -1,11 +1,13 @@
 import React from 'react';
 import {
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
@@ -80,31 +82,36 @@ function chunkIntoPairs<T>(items: T[]): Array<[T, T | null]> {
 const RootFolderCard = React.memo(function RootFolderCard({
   item,
   isRefundList,
+  isCompact,
   onOpenFolder,
   onQuickScanFolder,
   onManageFolder,
 }: {
   item: RootFolderSummary;
   isRefundList: boolean;
+  isCompact: boolean;
   onOpenFolder: (folderId: string) => void;
   onQuickScanFolder: (folderId: string) => void;
   onManageFolder: (folder: FolderRecord) => void;
 }) {
   const { folder, totalCount, subfolderCount, lastScanTime, dominantCourier, courierSummary } = item;
 
-  // Universal big gradient folder card: Navy -> Deep Slate for Scans; Deep Slate -> Cool Indigo-Slate for Refund
+  // Universal big gradient folder card: Deep Slate Gray for Scans; Deep Navy Blue for Refund
   const gradientColors: [string, string, string] = isRefundList
-    ? ['#1E293B', '#2C3552', '#3F4B6B']
-    : ['#0F1D3A', '#1E293B', '#334155'];
-  const cardBorderColor = isRefundList ? '#64748B' : '#475569';
-  const iconBoxBg = isRefundList ? '#312E81' : '#1E3A5F';
-  const iconColor = isRefundList ? '#A5B4FC' : '#34D399';
-  const countColor = isRefundList ? '#A5B4FC' : '#34D399';
-  const scanBtnBg = isRefundList ? '#6366F1' : '#10B981';
+    ? ['#0B1F4B', '#142E66', '#1E3A8A']
+    : ['#1E293B', '#283548', '#334155'];
+  const cardBorderColor = isRefundList ? '#3B82F6' : '#475569';
+  const iconBoxBg = isRefundList ? '#1D4ED8' : '#0F2937';
+  const iconColor = isRefundList ? '#93C5FD' : '#34D399';
+  const countColor = isRefundList ? '#93C5FD' : '#34D399';
+  const scanBtnBg = isRefundList ? '#2563EB' : '#10B981';
   const scanIconColor = isRefundList ? '#FFFFFF' : '#002113';
-  const badgeBg = isRefundList ? 'rgba(99, 102, 241, 0.24)' : 'rgba(16, 185, 129, 0.20)';
-  const badgeBorder = isRefundList ? 'rgba(165, 180, 252, 0.45)' : 'rgba(110, 231, 183, 0.40)';
-  const badgeText = isRefundList ? '#E0E7FF' : '#D1FAE5';
+  const badgeBg = isRefundList ? 'rgba(59, 130, 246, 0.25)' : 'rgba(16, 185, 129, 0.20)';
+  const badgeBorder = isRefundList ? 'rgba(147, 197, 253, 0.50)' : 'rgba(110, 231, 183, 0.40)';
+  const badgeText = isRefundList ? '#DBEAFE' : '#D1FAE5';
+
+  const iconBoxSize = isCompact ? 32 : 36;
+  const scanBtnSize = isCompact ? 30 : 32;
 
   const summaryText =
     courierSummary.length > 0
@@ -114,73 +121,115 @@ const RootFolderCard = React.memo(function RootFolderCard({
       : 'Empty';
 
   return (
-    <Pressable
+    <TouchableOpacity
+      activeOpacity={0.86}
       onPress={() => onOpenFolder(folder.id)}
       onLongPress={() => onManageFolder(folder)}
       accessibilityRole="button"
       accessibilityLabel={`Open folder ${folder.name}`}
-      style={({ pressed }) => [styles.gridCardPressable, pressed && styles.cardPressed]}
+      style={styles.gridCardPressable}
     >
       <LinearGradient
         colors={gradientColors}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={[styles.folderGradientCard, { borderColor: cardBorderColor }]}
+        style={[
+          styles.folderGradientCard,
+          {
+            borderColor: cardBorderColor,
+            minHeight: isCompact ? 152 : 166,
+            padding: isCompact ? 10 : 12,
+          },
+        ]}
       >
         {/* Top Action Row: Icon Box | Quick Scan QR + Options */}
         <View style={styles.cardTopRow}>
-          <View style={[styles.folderIconBox, { backgroundColor: iconBoxBg }]}>
-            <MaterialIcons name="folder" size={20} color={iconColor} />
+          <View
+            style={[
+              styles.folderIconBox,
+              {
+                width: iconBoxSize,
+                height: iconBoxSize,
+                backgroundColor: iconBoxBg,
+              },
+            ]}
+          >
+            <MaterialIcons name="folder" size={isCompact ? 18 : 20} color={iconColor} />
           </View>
 
           <View style={styles.cardTopActions}>
-            <Pressable
+            <TouchableOpacity
+              activeOpacity={0.8}
               onPress={(e) => {
                 e.stopPropagation();
                 onQuickScanFolder(folder.id);
               }}
               accessibilityRole="button"
               accessibilityLabel={`Scan into ${folder.name}`}
-              style={({ pressed }) => [
+              style={[
                 styles.quickScanCircle,
-                { backgroundColor: scanBtnBg },
-                pressed && styles.btnPressed,
+                {
+                  width: scanBtnSize,
+                  height: scanBtnSize,
+                  borderRadius: scanBtnSize / 2,
+                  backgroundColor: scanBtnBg,
+                },
               ]}
             >
-              <MaterialIcons name="qr-code-scanner" size={16} color={scanIconColor} />
-            </Pressable>
+              <MaterialIcons name="qr-code-scanner" size={isCompact ? 15 : 16} color={scanIconColor} />
+            </TouchableOpacity>
 
-            <Pressable
+            <TouchableOpacity
+              activeOpacity={0.75}
               onPress={(e) => {
                 e.stopPropagation();
                 onManageFolder(folder);
               }}
-              hitSlop={6}
+              hitSlop={{ top: 6, right: 6, bottom: 6, left: 6 }}
               accessibilityRole="button"
               accessibilityLabel={`Folder options for ${folder.name}`}
-              style={({ pressed }) => [styles.moreBtn, pressed && styles.btnPressed]}
+              style={styles.moreBtn}
             >
               <MaterialIcons name="more-vert" size={18} color="#CBD5E1" />
-            </Pressable>
+            </TouchableOpacity>
           </View>
         </View>
 
         {/* Middle: Name, Count, Mode / Courier Pills */}
         <View style={styles.cardMiddle}>
-          <Text style={styles.folderTitle} numberOfLines={2}>
+          <Text
+            style={[
+              styles.folderTitle,
+              { fontSize: isCompact ? 13 : 14, lineHeight: isCompact ? 17 : 19 },
+            ]}
+            numberOfLines={2}
+            maxFontSizeMultiplier={1.15}
+          >
             {folder.name}
           </Text>
 
           <View style={styles.countRow}>
-            <Text style={[styles.folderBigCount, { color: countColor }]}>
+            <Text
+              allowFontScaling={false}
+              style={[
+                styles.folderBigCount,
+                {
+                  color: countColor,
+                  fontSize: isCompact ? 20 : 22,
+                  lineHeight: isCompact ? 24 : 26,
+                },
+              ]}
+            >
               {totalCount}
             </Text>
-            <Text style={styles.countUnit}>
+            <Text allowFontScaling={false} style={styles.countUnit}>
               {totalCount === 1 ? 'item' : 'items'}
             </Text>
             {subfolderCount > 0 ? (
               <View style={styles.subPill}>
-                <Text style={styles.subPillText}>{subfolderCount} sub</Text>
+                <Text allowFontScaling={false} style={styles.subPillText}>
+                  {subfolderCount} sub
+                </Text>
               </View>
             ) : null}
           </View>
@@ -194,7 +243,11 @@ const RootFolderCard = React.memo(function RootFolderCard({
                 ]}
               >
                 <MaterialIcons name="bolt" size={11} color={badgeText} />
-                <Text style={[styles.modeBadgeText, { color: badgeText }]} numberOfLines={1}>
+                <Text
+                  allowFontScaling={false}
+                  style={[styles.modeBadgeText, { color: badgeText }]}
+                  numberOfLines={1}
+                >
                   Any Courier
                 </Text>
               </View>
@@ -211,7 +264,11 @@ const RootFolderCard = React.memo(function RootFolderCard({
                     { backgroundColor: COURIER_COLORS[dominantCourier].bg },
                   ]}
                 />
-                <Text style={styles.modeBadgeNeutralText} numberOfLines={1}>
+                <Text
+                  allowFontScaling={false}
+                  style={styles.modeBadgeNeutralText}
+                  numberOfLines={1}
+                >
                   {COURIER_SHORT_LABELS[dominantCourier]}
                 </Text>
               </View>
@@ -221,15 +278,23 @@ const RootFolderCard = React.memo(function RootFolderCard({
 
         {/* Footer: Courier Breakdown + 12h Timestamp (NO Copy button) */}
         <View style={styles.cardFooter}>
-          <Text style={styles.footerSummary} numberOfLines={1}>
+          <Text
+            allowFontScaling={false}
+            style={styles.footerSummary}
+            numberOfLines={1}
+          >
             {summaryText}
           </Text>
-          <Text style={styles.footerTime} numberOfLines={1}>
+          <Text
+            allowFontScaling={false}
+            style={styles.footerTime}
+            numberOfLines={1}
+          >
             {lastScanTime ?? '—'}
           </Text>
         </View>
       </LinearGradient>
-    </Pressable>
+    </TouchableOpacity>
   );
 });
 
@@ -254,10 +319,15 @@ export function RootHomeView({
   onManageFolder,
   onOpenUnfiled,
 }: RootHomeViewProps) {
-  // Calm Indigo for Refund mode (no red warning tint); Emerald for Scans mode
-  const accentColor = isRefundList ? '#4F46E5' : '#10B981';
-  const dotColor = isRefundList ? '#6366F1' : '#10B981';
-  const heroEyebrowColor = isRefundList ? '#E0E7FF' : '#10B981';
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const isCompact = width < 380;
+  const isWide = width >= 680;
+
+  // True Navy Blue for Refund mode (no purple, no red warning tint); Emerald for Scans mode
+  const accentColor = isRefundList ? '#1D4ED8' : '#10B981';
+  const dotColor = isRefundList ? '#3B82F6' : '#10B981';
+  const heroEyebrowColor = isRefundList ? '#93C5FD' : '#10B981';
   const heroCtaText = isRefundList ? '#FFFFFF' : '#002113';
   const isSearching = rootSearch.trim().length > 0;
   const displayedMatches = searchMatchedParcels.slice(0, 25);
@@ -266,7 +336,14 @@ export function RootHomeView({
   return (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.content,
+        {
+          paddingHorizontal: isCompact ? 12 : 14,
+          paddingBottom: Math.max(insets.bottom, 12) + 108,
+        },
+        isWide && styles.wideContent,
+      ]}
       showsVerticalScrollIndicator={false}
     >
       {/* Today's Pulse Hero Card */}
@@ -277,14 +354,19 @@ export function RootHomeView({
               {isRefundList ? (
                 <View style={[styles.dot, { backgroundColor: dotColor }]} />
               ) : null}
-              <Text style={[styles.heroEyebrow, { color: heroEyebrowColor }]}>
+              <Text
+                maxFontSizeMultiplier={1.15}
+                style={[styles.heroEyebrow, { color: heroEyebrowColor }]}
+              >
                 {isRefundList ? `RETURNS · ${todayLabel}` : `TODAY · ${todayLabel}`}
               </Text>
             </View>
 
             <View style={styles.heroCountRow}>
-              <Text style={styles.heroCount}>{todayCount}</Text>
-              <Text style={styles.heroCountUnit}>
+              <Text allowFontScaling={false} style={styles.heroCount}>
+                {todayCount}
+              </Text>
+              <Text maxFontSizeMultiplier={1.15} style={styles.heroCountUnit}>
                 {isRefundList ? 'refunded / cancelled' : 'parcels scanned'}
                 {todayCount === 0 && totalListCount > 0 ? ` · ${totalListCount} total` : ''}
               </Text>
@@ -293,7 +375,7 @@ export function RootHomeView({
 
           <View style={styles.heroLastPill}>
             <View style={[styles.dot, { backgroundColor: dotColor }]} />
-            <Text style={styles.heroLastText}>
+            <Text allowFontScaling={false} style={styles.heroLastText}>
               {lastScanTime ? `Last ${lastScanTime}` : 'Ready'}
             </Text>
           </View>
@@ -301,43 +383,54 @@ export function RootHomeView({
 
         <View style={styles.heroDividerRow}>
           <View style={styles.heroBatchCol}>
-            <Text style={styles.heroBatchLabel}>
+            <Text maxFontSizeMultiplier={1.15} style={styles.heroBatchLabel}>
               {isRefundList ? 'Active return batch' : 'Active batch'}
             </Text>
-            <Text style={styles.heroBatchName} numberOfLines={1}>
+            <Text
+              maxFontSizeMultiplier={1.15}
+              style={styles.heroBatchName}
+              numberOfLines={1}
+            >
               {activeBatchName}
             </Text>
           </View>
 
-          <Pressable
+          <TouchableOpacity
+            activeOpacity={0.82}
             onPress={onResumeScan}
             accessibilityRole="button"
             accessibilityLabel={isRefundList ? 'Scan Return' : 'Resume Scan'}
-            style={({ pressed }) => [
+            style={[
               styles.heroCtaBtn,
-              { backgroundColor: accentColor },
-              pressed && styles.btnPressed,
+              {
+                backgroundColor: accentColor,
+                paddingHorizontal: isCompact ? 13 : 16,
+              },
             ]}
           >
             <MaterialIcons name="qr-code-scanner" size={16} color={heroCtaText} />
-            <Text style={[styles.heroCtaText, { color: heroCtaText }]}>
+            <Text
+              allowFontScaling={false}
+              style={[styles.heroCtaText, { color: heroCtaText }]}
+              numberOfLines={1}
+            >
               {isRefundList ? 'Scan Return' : 'Resume Scan'}
             </Text>
-          </Pressable>
+          </TouchableOpacity>
         </View>
       </View>
 
       {/* Outlined Courier Count Summary Container Box (No Expansion, Read-Only Summary) */}
       <View style={styles.outlinedBox}>
         <View style={styles.boxHeader}>
-          <Text style={styles.boxHeaderTitle}>
+          <Text maxFontSizeMultiplier={1.15} style={styles.boxHeaderTitle}>
             {isRefundList
               ? 'Returns by Courier'
               : isTodayMix
               ? 'Today by Courier'
               : 'By Courier'}
           </Text>
-          <Text style={styles.boxHeaderCount}>
+          <Text allowFontScaling={false} style={styles.boxHeaderCount}>
             {courierMix.length} {isRefundList ? 'couriers' : 'active'}
           </Text>
         </View>
@@ -358,10 +451,16 @@ export function RootHomeView({
                   ]}
                 >
                   <View style={[styles.courierDot, { backgroundColor: brand.bg }]} />
-                  <Text style={[styles.courierChipName, { color: brand.tintText }]}>
+                  <Text
+                    allowFontScaling={false}
+                    style={[styles.courierChipName, { color: brand.tintText }]}
+                  >
                     {courier}
                   </Text>
-                  <Text style={[styles.courierChipCount, { color: brand.tintText }]}>
+                  <Text
+                    allowFontScaling={false}
+                    style={[styles.courierChipCount, { color: brand.tintText }]}
+                  >
                     {count}
                   </Text>
                 </View>
@@ -369,7 +468,7 @@ export function RootHomeView({
             })}
           </View>
         ) : (
-          <Text style={styles.emptyMixHint}>
+          <Text maxFontSizeMultiplier={1.15} style={styles.emptyMixHint}>
             {isRefundList
               ? 'No returns recorded yet. Tap Scan Return to start.'
               : 'No scans recorded yet. Tap Resume Scan to start.'}
@@ -381,10 +480,12 @@ export function RootHomeView({
       {isSearching ? (
         <View style={styles.outlinedBox}>
           <View style={styles.boxHeader}>
-            <Text style={styles.boxHeaderTitle}>
+            <Text maxFontSizeMultiplier={1.15} style={styles.boxHeaderTitle}>
               Matching records
             </Text>
-            <Text style={styles.boxHeaderCount}>{searchMatchedParcels.length}</Text>
+            <Text allowFontScaling={false} style={styles.boxHeaderCount}>
+              {searchMatchedParcels.length}
+            </Text>
           </View>
 
           {displayedMatches.length === 0 ? (
@@ -395,13 +496,13 @@ export function RootHomeView({
                 const brand = COURIER_COLORS[parcel.courier];
                 const isLast = idx === displayedMatches.length - 1;
                 return (
-                  <Pressable
+                  <TouchableOpacity
                     key={parcel.id}
+                    activeOpacity={0.78}
                     onPress={() => onOpenParcel(parcel.id)}
-                    style={({ pressed }) => [
+                    style={[
                       styles.matchRow,
                       !isLast && styles.matchRowBorder,
-                      pressed && styles.rowPressed,
                     ]}
                   >
                     <View style={styles.matchMain}>
@@ -416,6 +517,7 @@ export function RootHomeView({
                           ]}
                         >
                           <Text
+                            allowFontScaling={false}
                             style={[styles.matchCourierText, { color: brand.tintText }]}
                             numberOfLines={1}
                           >
@@ -428,10 +530,10 @@ export function RootHomeView({
                       </View>
                     </View>
 
-                    <Text style={styles.matchTime}>
+                    <Text allowFontScaling={false} style={styles.matchTime}>
                       {formatTime12h(parcel.scannedAt)}
                     </Text>
-                  </Pressable>
+                  </TouchableOpacity>
                 );
               })}
             </View>
@@ -446,38 +548,42 @@ export function RootHomeView({
             <MaterialIcons
               name={isRefundList ? 'assignment-return' : 'folder'}
               size={18}
-              color={isRefundList ? '#4338CA' : '#006C49'}
+              color={isRefundList ? '#1E3A8A' : '#006C49'}
             />
-            <Text style={styles.foldersSectionTitle}>
+            <Text maxFontSizeMultiplier={1.15} style={styles.foldersSectionTitle}>
               {isRefundList ? 'Return Folders' : 'Folders'}
             </Text>
-            <Text style={styles.foldersTotalBadge}>{folders.length}</Text>
+            <Text allowFontScaling={false} style={styles.foldersTotalBadge}>
+              {folders.length}
+            </Text>
           </View>
 
-          <Pressable
+          <TouchableOpacity
+            activeOpacity={0.82}
             onPress={onCreateFolder}
             accessibilityRole="button"
             accessibilityLabel="Create new folder"
-            style={({ pressed }) => [
+            style={[
               styles.newFolderBtn,
               isRefundList ? styles.newFolderBtnRefund : styles.newFolderBtnScans,
-              pressed && styles.btnPressed,
             ]}
           >
             <MaterialIcons
               name="create-new-folder"
               size={15}
-              color={isRefundList ? '#3730A3' : '#065F46'}
+              color={isRefundList ? '#1E3A8A' : '#065F46'}
             />
             <Text
+              allowFontScaling={false}
               style={[
                 styles.newFolderText,
-                { color: isRefundList ? '#3730A3' : '#065F46' },
+                { color: isRefundList ? '#1E3A8A' : '#065F46' },
               ]}
+              numberOfLines={1}
             >
               New Folder
             </Text>
-          </Pressable>
+          </TouchableOpacity>
         </View>
 
         <View style={styles.folderGridWrap}>
@@ -486,13 +592,13 @@ export function RootHomeView({
               <View
                 style={[
                   styles.emptyIconBox,
-                  { backgroundColor: isRefundList ? '#EEF2FF' : '#ECFDF5' },
+                  { backgroundColor: isRefundList ? '#EFF6FF' : '#ECFDF5' },
                 ]}
               >
                 <MaterialIcons
                   name="create-new-folder"
                   size={28}
-                  color={isRefundList ? '#4338CA' : '#006C49'}
+                  color={isRefundList ? '#1E3A8A' : '#006C49'}
                 />
               </View>
               <Text style={styles.emptyTitle}>
@@ -506,10 +612,14 @@ export function RootHomeView({
             </View>
           ) : (
             folderRows.map(([leftItem, rightItem]) => (
-              <View key={leftItem.folder.id} style={styles.gridRow}>
+              <View
+                key={leftItem.folder.id}
+                style={[styles.gridRow, { gap: isCompact ? 8 : 10 }]}
+              >
                 <RootFolderCard
                   item={leftItem}
                   isRefundList={isRefundList}
+                  isCompact={isCompact}
                   onOpenFolder={onOpenFolder}
                   onQuickScanFolder={onQuickScanFolder}
                   onManageFolder={onManageFolder}
@@ -518,6 +628,7 @@ export function RootHomeView({
                   <RootFolderCard
                     item={rightItem}
                     isRefundList={isRefundList}
+                    isCompact={isCompact}
                     onOpenFolder={onOpenFolder}
                     onQuickScanFolder={onQuickScanFolder}
                     onManageFolder={onManageFolder}
@@ -530,23 +641,26 @@ export function RootHomeView({
           )}
 
           {/* Unfiled Shortcut Row inside universal container */}
-          <Pressable
+          <TouchableOpacity
+            activeOpacity={0.82}
             onPress={onOpenUnfiled}
             accessibilityRole="button"
             accessibilityLabel={isRefundList ? 'Open Unfiled Refunds' : 'Open Unfiled Scans'}
-            style={({ pressed }) => [styles.unfiledRow, pressed && styles.cardPressed]}
+            style={styles.unfiledRow}
           >
             <View style={styles.unfiledLeft}>
               <MaterialIcons name="inbox" size={20} color="#475569" />
-              <Text style={styles.unfiledLabel}>
+              <Text maxFontSizeMultiplier={1.15} style={styles.unfiledLabel}>
                 {isRefundList ? 'Unfiled Refunds' : 'Unfiled Scans'}
               </Text>
             </View>
             <View style={styles.unfiledRight}>
-              <Text style={styles.unfiledCount}>{unfiledCount}</Text>
+              <Text allowFontScaling={false} style={styles.unfiledCount}>
+                {unfiledCount}
+              </Text>
               <MaterialIcons name="chevron-right" size={18} color="#475569" />
             </View>
-          </Pressable>
+          </TouchableOpacity>
         </View>
       </View>
     </ScrollView>
@@ -559,12 +673,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   content: {
-    paddingHorizontal: 14,
     paddingTop: 14,
-    paddingBottom: 112,
     gap: 14,
   },
+  wideContent: {
+    maxWidth: 680,
+    width: '100%',
+    alignSelf: 'center',
+  },
   heroCard: {
+    width: '100%',
     backgroundColor: '#0B0F14',
     borderRadius: 16,
     borderWidth: 1,
@@ -573,6 +691,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   heroTopRow: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
@@ -625,6 +744,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 4,
+    flexShrink: 0,
   },
   heroLastText: {
     fontFamily: 'JetBrainsMono_500Medium',
@@ -639,6 +759,7 @@ const styles = StyleSheet.create({
     borderRadius: 3.5,
   },
   heroDividerRow: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -667,10 +788,11 @@ const styles = StyleSheet.create({
   heroCtaBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
     borderRadius: 999,
-    paddingHorizontal: 16,
     paddingVertical: 9,
+    flexShrink: 0,
   },
   heroCtaText: {
     fontFamily: 'Inter_600SemiBold',
@@ -679,6 +801,7 @@ const styles = StyleSheet.create({
   },
   // Universal Outlined Containers
   outlinedBox: {
+    width: '100%',
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1.5,
@@ -687,6 +810,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   foldersContainerBox: {
+    width: '100%',
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
     borderWidth: 1.5,
@@ -695,6 +819,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   boxHeader: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -715,6 +840,7 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     color: '#475569',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
   courierWrapGrid: {
     flexDirection: 'row',
@@ -760,6 +886,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   matchRow: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -805,12 +932,14 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: '#475569',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
   foldersHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     flexShrink: 1,
+    minWidth: 0,
   },
   foldersSectionTitle: {
     fontFamily: 'Inter_700Bold',
@@ -834,19 +963,21 @@ const styles = StyleSheet.create({
   newFolderBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
     borderRadius: 999,
     borderWidth: 1,
     paddingHorizontal: 11,
-    paddingVertical: 5,
+    paddingVertical: 6,
+    flexShrink: 0,
   },
   newFolderBtnScans: {
     backgroundColor: '#ECFDF5',
     borderColor: '#A7F3D0',
   },
   newFolderBtnRefund: {
-    backgroundColor: '#EEF2FF',
-    borderColor: '#C7D2FE',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
   },
   newFolderText: {
     fontFamily: 'Inter_600SemiBold',
@@ -854,55 +985,57 @@ const styles = StyleSheet.create({
     lineHeight: 14,
   },
   folderGridWrap: {
+    width: '100%',
     gap: 10,
   },
   gridRow: {
+    width: '100%',
     flexDirection: 'row',
-    gap: 10,
+    alignItems: 'stretch',
   },
   gridCardPressable: {
     flex: 1,
+    minWidth: 0,
   },
   gridSpacer: {
     flex: 1,
+    minWidth: 0,
   },
   folderGradientCard: {
+    width: '100%',
     flex: 1,
-    minHeight: 158,
     borderRadius: 16,
     borderWidth: 1.5,
-    padding: 12,
+    overflow: 'hidden',
     justifyContent: 'space-between',
     gap: 10,
   },
   cardTopRow: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 6,
   },
   folderIconBox: {
-    width: 36,
-    height: 36,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   cardTopActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
+    flexShrink: 0,
   },
   quickScanCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
   moreBtn: {
     width: 24,
-    height: 32,
+    height: 30,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
@@ -912,8 +1045,6 @@ const styles = StyleSheet.create({
   },
   folderTitle: {
     fontFamily: 'Inter_700Bold',
-    fontSize: 14,
-    lineHeight: 19,
     color: '#F8FAFC',
   },
   countRow: {
@@ -924,8 +1055,6 @@ const styles = StyleSheet.create({
   },
   folderBigCount: {
     fontFamily: 'JetBrainsMono_600SemiBold',
-    fontSize: 22,
-    lineHeight: 26,
     fontVariant: ['tabular-nums'],
   },
   countUnit: {
@@ -978,6 +1107,7 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   cardFooter: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -999,8 +1129,10 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: '#E2E8F0',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
   unfiledRow: {
+    width: '100%',
     backgroundColor: '#F1F5F9',
     borderRadius: 14,
     borderWidth: 1,
@@ -1016,6 +1148,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    flex: 1,
+    minWidth: 0,
   },
   unfiledLabel: {
     fontFamily: 'Inter_600SemiBold',
@@ -1027,6 +1161,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 0,
   },
   unfiledCount: {
     fontFamily: 'JetBrainsMono_600SemiBold',
@@ -1036,6 +1171,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   emptyFoldersCard: {
+    width: '100%',
     backgroundColor: '#F8FAFC',
     borderRadius: 14,
     borderWidth: 1,
@@ -1064,14 +1200,5 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     color: '#475569',
     textAlign: 'center',
-  },
-  cardPressed: {
-    opacity: 0.9,
-  },
-  rowPressed: {
-    backgroundColor: '#F8FAFC',
-  },
-  btnPressed: {
-    opacity: 0.8,
   },
 });

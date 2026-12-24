@@ -18,6 +18,8 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -123,7 +125,7 @@ const FolderListRow = React.memo(function FolderListRow({
   onOpen: (folderId: string) => void;
   onManage: (folder: FolderRecord) => void;
 }) {
-  const accentColor = isRefundList ? '#4338CA' : '#006C49';
+  const accentColor = isRefundList ? '#1E3A8A' : '#006C49';
   const summaryParts: string[] = [];
   if (subfolderCount > 0) {
     summaryParts.push(`${subfolderCount} folder${subfolderCount === 1 ? '' : 's'}`);
@@ -194,7 +196,7 @@ const DateSectionHeader = React.memo(function DateSectionHeader({
         <MaterialIcons
           name={expanded ? 'expand-more' : 'chevron-right'}
           size={18}
-          color={isRefundList ? '#312E81' : '#334155'}
+          color={isRefundList ? '#0F294D' : '#334155'}
         />
         <Text
           allowFontScaling={false}
@@ -234,6 +236,8 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
   hasImage,
   selectionMode,
   isSelected,
+  courierWidth,
+  timeWidth,
   onPressRow,
   onLongPressRow,
   onStartDragFromCheckbox,
@@ -245,6 +249,8 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
   hasImage: boolean;
   selectionMode: boolean;
   isSelected: boolean;
+  courierWidth: number;
+  timeWidth: number;
   onPressRow: (id: string) => void;
   onLongPressRow: (id: string) => void;
   onStartDragFromCheckbox: (id: string) => void;
@@ -317,7 +323,7 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
         </Text>
       </View>
 
-      <View style={styles.courierCol}>
+      <View style={[styles.courierCol, { width: courierWidth }]}>
         <View
           style={[
             styles.courierBadge,
@@ -334,7 +340,7 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
         </View>
       </View>
 
-      <View style={styles.timeCol}>
+      <View style={[styles.timeCol, { width: timeWidth }]}>
         <Text allowFontScaling={false} style={styles.timeText}>
           {timeHms}
         </Text>
@@ -347,6 +353,10 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
 export default function FileExplorerScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const isCompact = screenWidth < 380;
+  const courierWidth = isCompact ? 68 : 78;
+  const timeWidth = isCompact ? 62 : 68;
   const isFocused = useIsFocused();
 
   const activeListType = useScannerStore((s) => s.activeListType);
@@ -1109,6 +1119,8 @@ export default function FileExplorerScreen() {
           hasImage={item.hasImage}
           selectionMode={selectionMode}
           isSelected={selectedIds.has(item.parcel.id)}
+          courierWidth={courierWidth}
+          timeWidth={timeWidth}
           onPressRow={handlePressRow}
           onLongPressRow={handleLongPressRow}
           onStartDragFromCheckbox={handleStartDragFromCheckbox}
@@ -1120,6 +1132,8 @@ export default function FileExplorerScreen() {
       handleToggleDate,
       selectionMode,
       selectedIds,
+      courierWidth,
+      timeWidth,
       handlePressRow,
       handleLongPressRow,
       handleStartDragFromCheckbox,
@@ -1142,9 +1156,10 @@ export default function FileExplorerScreen() {
   }, [movingFolder, folders]);
 
   const showPendingDot = isSupabaseConfigured && pendingCount > 0;
-  const accentColor = isRefundList ? '#4F46E5' : '#10B981';
+  const accentColor = isRefundList ? '#1D4ED8' : '#10B981';
   const accentText = isRefundList ? '#FFFFFF' : '#002113';
-  const activeCrumbFill = isRefundList ? '#4338CA' : '#006C49';
+  const activeCrumbFill = isRefundList ? '#1E3A8A' : '#006C49';
+  const csvBtnBg = isRefundList ? '#1E3A8A' : '#006C49';
   const rootHeaderSubtitle = isRefundList
     ? 'ZDM · Return Mode'
     : !isSupabaseConfigured
@@ -1171,7 +1186,7 @@ export default function FileExplorerScreen() {
   return (
     <SafeAreaView
       edges={['top']}
-      style={{ flex: 1, backgroundColor: isRefundList ? '#EEF2FF' : '#F8FAFC' }}
+      style={{ flex: 1, backgroundColor: isRefundList ? '#EFF6FF' : '#F8FAFC' }}
     >
       <StatusBar style="dark" />
 
@@ -1180,6 +1195,7 @@ export default function FileExplorerScreen() {
         <View
           style={[
             styles.rootHeader,
+            { paddingHorizontal: isCompact ? 12 : 16 },
             isRefundList ? styles.rootHeaderRefund : styles.rootHeaderScans,
           ]}
         >
@@ -1202,18 +1218,26 @@ export default function FileExplorerScreen() {
               <View style={styles.rootHeaderTitleCol}>
                 <Text
                   numberOfLines={1}
+                  maxFontSizeMultiplier={1.15}
                   style={[
                     styles.rootHeaderTitle,
-                    { color: isRefundList ? '#312E81' : '#0F172A' },
+                    {
+                      color: isRefundList ? '#0F294D' : '#0F172A',
+                      fontSize: isCompact ? 16.5 : 18,
+                    },
                   ]}
                 >
                   {isRefundList ? 'Refund/Cancel' : 'Scans'}
                 </Text>
                 <Text
                   numberOfLines={1}
+                  maxFontSizeMultiplier={1.1}
                   style={[
                     styles.rootHeaderSubtitle,
-                    { color: isRefundList ? '#4338CA' : '#475569' },
+                    {
+                      color: isRefundList ? '#1E3A8A' : '#475569',
+                      fontSize: isCompact ? 10.5 : 11.5,
+                    },
                   ]}
                 >
                   {rootHeaderSubtitle}
@@ -1221,7 +1245,7 @@ export default function FileExplorerScreen() {
               </View>
             </View>
 
-            <View style={styles.rootHeaderActions}>
+            <View style={[styles.rootHeaderActions, { gap: isCompact ? 5 : 8 }]}>
               <Pressable
                 onPress={() => {
                   if (searchOpen || search) {
@@ -1234,7 +1258,10 @@ export default function FileExplorerScreen() {
                 hitSlop={4}
                 accessibilityRole="button"
                 accessibilityLabel={isRefundList ? 'Search refunds' : 'Search parcels'}
-                style={styles.rootIconBtn}
+                style={[
+                  styles.rootIconBtn,
+                  isCompact && { width: 34, height: 34, borderRadius: 17 },
+                ]}
               >
                 <MaterialIcons
                   name={searchOpen || search ? 'close' : 'search'}
@@ -1248,7 +1275,10 @@ export default function FileExplorerScreen() {
                 hitSlop={4}
                 accessibilityRole="button"
                 accessibilityLabel="Open Settings"
-                style={styles.rootIconBtn}
+                style={[
+                  styles.rootIconBtn,
+                  isCompact && { width: 34, height: 34, borderRadius: 17 },
+                ]}
               >
                 <MaterialIcons name="settings" size={18} color="#0F172A" />
                 {showPendingDot ? <View style={styles.pendingDot} /> : null}
@@ -1258,10 +1288,18 @@ export default function FileExplorerScreen() {
                 onPress={() => router.push('/export')}
                 accessibilityRole="button"
                 accessibilityLabel="Export CSV"
-                style={styles.rootCsvBtn}
+                style={[
+                  styles.rootCsvBtn,
+                  {
+                    backgroundColor: csvBtnBg,
+                    paddingHorizontal: isCompact ? 10 : 12,
+                  },
+                ]}
               >
                 <MaterialIcons name="download" size={15} color="#FFFFFF" />
-                <Text style={styles.rootCsvText}>CSV</Text>
+                <Text allowFontScaling={false} style={styles.rootCsvText}>
+                  CSV
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -1290,7 +1328,7 @@ export default function FileExplorerScreen() {
       ) : (
         <View
           style={{
-            backgroundColor: isRefundList ? '#EEF2FF' : '#FFFFFF',
+            backgroundColor: isRefundList ? '#EFF6FF' : '#FFFFFF',
           }}
           className="border-b border-light-outline-variant px-3 pt-2 pb-2 gap-2"
         >
@@ -1299,11 +1337,11 @@ export default function FileExplorerScreen() {
               <MaterialIcons
                 name="folder-open"
                 size={20}
-                color={isRefundList ? '#4338CA' : '#006C49'}
+                color={isRefundList ? '#1E3A8A' : '#006C49'}
               />
               <Text
                 numberOfLines={1}
-                style={{ color: isRefundList ? '#312E81' : '#0F172A' }}
+                style={{ color: isRefundList ? '#0F294D' : '#0F172A' }}
                 className="font-bold text-base"
               >
                 {isRefundList ? 'Refund/Cancel' : 'Scans'}
@@ -1353,10 +1391,13 @@ export default function FileExplorerScreen() {
 
               <Pressable
                 onPress={() => router.push('/export')}
-                className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-full bg-light-primary active:opacity-90"
+                style={{ backgroundColor: csvBtnBg }}
+                className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-full active:opacity-90"
               >
                 <MaterialIcons name="download" size={14} color="#FFFFFF" />
-                <Text className="font-medium text-xs text-light-on-primary">CSV</Text>
+                <Text allowFontScaling={false} className="font-medium text-xs text-white">
+                  CSV
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -1372,7 +1413,7 @@ export default function FileExplorerScreen() {
             <MaterialIcons
               name="folder"
               size={16}
-              color={isRefundList ? '#6366F1' : '#006C49'}
+              color={isRefundList ? '#1D4ED8' : '#006C49'}
             />
             <MaterialIcons name="chevron-right" size={14} color="#94A3B8" />
             <Pressable
@@ -1663,10 +1704,16 @@ export default function FileExplorerScreen() {
             <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderCode]}>
               TRACKING CODE
             </Text>
-            <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderCourier]}>
+            <Text
+              allowFontScaling={false}
+              style={[styles.colHeaderText, styles.colHeaderCourier, { width: courierWidth }]}
+            >
               COURIER
             </Text>
-            <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderTime]}>
+            <Text
+              allowFontScaling={false}
+              style={[styles.colHeaderText, styles.colHeaderTime, { width: timeWidth }]}
+            >
               TIME
             </Text>
           </View>
@@ -1928,9 +1975,10 @@ export default function FileExplorerScreen() {
               </Pressable>
             </View>
 
-            <Pressable
+            <TouchableOpacity
+              activeOpacity={0.8}
               onPress={() => void executeBatchCopy('tracking')}
-              style={({ pressed }) => [styles.copyOptionBtn, pressed && styles.copyOptionPressed]}
+              style={styles.copyOptionBtn}
             >
               <View style={[styles.copyOptionIcon, { backgroundColor: '#ECFDF5' }]}>
                 <MaterialIcons name="qr-code-2" size={18} color="#006C49" />
@@ -1942,19 +1990,19 @@ export default function FileExplorerScreen() {
                 <Text style={styles.copyOptionDesc}>One tracking number per line</Text>
               </View>
               <MaterialIcons name="chevron-right" size={18} color="#94A3B8" />
-            </Pressable>
+            </TouchableOpacity>
 
-            <Pressable
+            <TouchableOpacity
+              activeOpacity={0.8}
               onPress={() => void executeBatchCopy('sku')}
               disabled={copyMenuSkuCount === 0}
-              style={({ pressed }) => [
+              style={[
                 styles.copyOptionBtn,
                 copyMenuSkuCount === 0 && styles.copyOptionDisabled,
-                pressed && copyMenuSkuCount > 0 && styles.copyOptionPressed,
               ]}
             >
-              <View style={[styles.copyOptionIcon, { backgroundColor: '#EEF2FF' }]}>
-                <MaterialIcons name="inventory-2" size={18} color="#4338CA" />
+              <View style={[styles.copyOptionIcon, { backgroundColor: '#EFF6FF' }]}>
+                <MaterialIcons name="inventory-2" size={18} color="#1E3A8A" />
               </View>
               <View style={styles.copyOptionTextCol}>
                 <Text style={styles.copyOptionTitle}>
@@ -1967,11 +2015,12 @@ export default function FileExplorerScreen() {
                 </Text>
               </View>
               <MaterialIcons name="chevron-right" size={18} color="#94A3B8" />
-            </Pressable>
+            </TouchableOpacity>
 
-            <Pressable
+            <TouchableOpacity
+              activeOpacity={0.8}
               onPress={() => void executeBatchCopy('tsv')}
-              style={({ pressed }) => [styles.copyOptionBtn, pressed && styles.copyOptionPressed]}
+              style={styles.copyOptionBtn}
             >
               <View style={[styles.copyOptionIcon, { backgroundColor: '#F1F5F9' }]}>
                 <MaterialIcons name="table-rows" size={18} color="#0F172A" />
@@ -1985,7 +2034,7 @@ export default function FileExplorerScreen() {
                 </Text>
               </View>
               <MaterialIcons name="chevron-right" size={18} color="#94A3B8" />
-            </Pressable>
+            </TouchableOpacity>
           </View>
         </View>
       ) : null}
@@ -2005,8 +2054,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   rootHeaderRefund: {
-    backgroundColor: '#EEF2FF',
-    borderBottomColor: '#C7D2FE',
+    backgroundColor: '#EFF6FF',
+    borderBottomColor: '#BFDBFE',
   },
   rootHeaderRow: {
     flexDirection: 'row',
@@ -2033,7 +2082,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#ECFDF5',
   },
   rootHeaderIconBoxRefund: {
-    backgroundColor: '#4338CA',
+    backgroundColor: '#1E3A8A',
   },
   rootHeaderTitleCol: {
     flex: 1,
@@ -2350,16 +2399,16 @@ const styles = StyleSheet.create({
     borderBottomColor: '#CBD5E1',
   },
   sectionHeaderNormal: { backgroundColor: '#E2E8F0' },
-  sectionHeaderRefund: { backgroundColor: '#EEF2FF' },
+  sectionHeaderRefund: { backgroundColor: '#EFF6FF' },
   sectionHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 },
   sectionHeaderTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 11.5, flex: 1 },
   sectionCountBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 },
   sectionCountBadgeNormal: { backgroundColor: 'rgba(255,255,255,0.75)' },
-  sectionCountBadgeRefund: { backgroundColor: '#E0E7FF' },
+  sectionCountBadgeRefund: { backgroundColor: '#DBEAFE' },
   sectionHeaderCount: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 10.5, fontVariant: ['tabular-nums'] },
   sectionHeaderTextNormal: { color: '#0F172A' },
   sectionHeaderCountNormal: { color: '#334155' },
-  sectionHeaderTextRefund: { color: '#312E81' },
+  sectionHeaderTextRefund: { color: '#0F294D' },
   row: {
     height: ROW_HEIGHT,
     flexDirection: 'row',
@@ -2479,9 +2528,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 11,
-  },
-  copyOptionPressed: {
-    backgroundColor: '#E2E8F0',
   },
   copyOptionDisabled: {
     opacity: 0.45,

@@ -216,7 +216,7 @@ export default function ParcelDetailsScreen() {
             <Pressable
               disabled={savingList}
               onPress={() => void handleMoveList('refund')}
-              style={currentListType === 'refund' ? { backgroundColor: '#4F46E5' } : undefined}
+              style={currentListType === 'refund' ? { backgroundColor: '#1D4ED8' } : undefined}
               className={`px-3 py-1.5 rounded-full ${
                 currentListType === 'refund'
                   ? ''
@@ -278,7 +278,7 @@ export default function ParcelDetailsScreen() {
               color={
                 parcel.folderName
                   ? currentListType === 'refund'
-                    ? '#4338CA'
+                    ? '#1E3A8A'
                     : '#047857'
                   : '#64748B'
               }

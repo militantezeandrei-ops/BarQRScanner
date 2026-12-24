@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -14,6 +14,7 @@ interface NavPillButtonProps {
   isScan: boolean;
   isRefund: boolean;
   isRefundMode: boolean;
+  isCompact: boolean;
   showRefundDot: boolean;
   onPress: () => void;
 }
@@ -25,6 +26,7 @@ const NavPillButton = React.memo(function NavPillButton({
   isScan,
   isRefund,
   isRefundMode,
+  isCompact,
   showRefundDot,
   onPress,
 }: NavPillButtonProps) {
@@ -68,24 +70,25 @@ const NavPillButton = React.memo(function NavPillButton({
     }).start();
   };
 
-  const useRedFill = focused && (isRefund || (isScan && isRefundMode));
+  const useNavyFill = focused && (isRefund || (isScan && isRefundMode));
   const iconColor = focused
-    ? useRedFill
+    ? useNavyFill
       ? '#FFFFFF'
       : '#002113'
     : isScan
     ? isRefundMode
-      ? '#6366F1'
+      ? '#60A5FA'
       : '#10B981'
     : '#F8FAFC';
 
   const labelColor = focused
-    ? useRedFill
+    ? useNavyFill
       ? '#FFFFFF'
       : '#002113'
     : '#F8FAFC';
 
   if (isScan) {
+    const centerSize = isCompact ? 44 : 48;
     return (
       <Animated.View style={{ transform: [{ scale }] }}>
         <Pressable
@@ -97,16 +100,21 @@ const NavPillButton = React.memo(function NavPillButton({
           onPressOut={handlePressOut}
           style={[
             styles.scanCenterBtn,
+            {
+              width: centerSize,
+              height: centerSize,
+              borderRadius: centerSize / 2,
+            },
             focused
-              ? useRedFill
-                ? styles.activePillRed
+              ? useNavyFill
+                ? styles.activePillNavy
                 : styles.activePillEmerald
               : isRefundMode
               ? styles.inactiveRefundRing
               : styles.inactiveScannerRing,
           ]}
         >
-          <MaterialIcons name={icon} size={23} color={iconColor} />
+          <MaterialIcons name={icon} size={isCompact ? 21 : 23} color={iconColor} />
         </Pressable>
       </Animated.View>
     );
@@ -123,9 +131,13 @@ const NavPillButton = React.memo(function NavPillButton({
         onPressOut={handlePressOut}
         style={[
           styles.fixedTabPill,
+          {
+            width: isCompact ? 86 : 98,
+            height: isCompact ? 40 : 42,
+          },
           focused
-            ? useRedFill
-              ? styles.activePillRed
+            ? useNavyFill
+              ? styles.activePillNavy
               : styles.activePillEmerald
             : isRefund && isRefundMode
             ? styles.inactiveRefundRing
@@ -133,7 +145,7 @@ const NavPillButton = React.memo(function NavPillButton({
         ]}
       >
         <View style={styles.iconWrap}>
-          <MaterialIcons name={icon} size={19} color={iconColor} />
+          <MaterialIcons name={icon} size={isCompact ? 17 : 19} color={iconColor} />
           {showRefundDot ? <View style={styles.refundDot} /> : null}
         </View>
         <Text
@@ -150,6 +162,8 @@ const NavPillButton = React.memo(function NavPillButton({
 
 export function DynamicIslandNav({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const isCompact = width < 360;
   const activeListType = useScannerStore((s) => s.activeListType);
   const setActiveListType = useScannerStore((s) => s.setActiveListType);
   const refundCount = useScannerStore((s) => s.refundCount);
@@ -212,7 +226,15 @@ export function DynamicIslandNav({ state, navigation }: BottomTabBarProps) {
         },
       ]}
     >
-      <View style={styles.island}>
+      <View
+        style={[
+          styles.island,
+          {
+            paddingHorizontal: isCompact ? 8 : 10,
+            gap: isCompact ? 6 : 8,
+          },
+        ]}
+      >
         {items.map((item) => {
           const isScan = item.key === 'scan';
           const isRefund = item.key === 'refund';
@@ -225,6 +247,7 @@ export function DynamicIslandNav({ state, navigation }: BottomTabBarProps) {
               isScan={isScan}
               isRefund={isRefund}
               isRefundMode={isRefundMode}
+              isCompact={isCompact}
               showRefundDot={isRefund && !item.focused && refundCount > 0}
               onPress={item.onPress}
             />
@@ -248,11 +271,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#273244',
     borderRadius: 999,
-    paddingHorizontal: 10,
     paddingVertical: 7,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 12 },
     shadowOpacity: 0.45,
@@ -260,8 +281,6 @@ const styles = StyleSheet.create({
     elevation: 18,
   },
   fixedTabPill: {
-    width: 98,
-    height: 42,
     borderRadius: 999,
     flexDirection: 'row',
     alignItems: 'center',
@@ -269,17 +288,14 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   scanCenterBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
   activePillEmerald: {
     backgroundColor: '#10B981',
   },
-  activePillRed: {
-    backgroundColor: '#4F46E5',
+  activePillNavy: {
+    backgroundColor: '#1D4ED8',
   },
   inactivePill: {
     backgroundColor: '#121821',
@@ -291,7 +307,7 @@ const styles = StyleSheet.create({
   },
   inactiveRefundRing: {
     backgroundColor: '#1A222E',
-    borderColor: '#6366F1',
+    borderColor: '#3B82F6',
     borderWidth: 2,
   },
   iconWrap: {
@@ -310,7 +326,7 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#6366F1',
+    backgroundColor: '#3B82F6',
     borderWidth: 1,
     borderColor: '#0B0F14',
   },
