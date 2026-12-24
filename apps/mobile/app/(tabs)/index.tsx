@@ -61,8 +61,22 @@ import {
 
 const FILTER_COURIERS: Array<CourierCode | 'ALL'> = ['ALL', ...COURIERS];
 const MONTH_SHORT = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-const HEADER_HEIGHT = 32;
-const ROW_HEIGHT = 24;
+const HEADER_HEIGHT = 28;
+const COL_HEADER_HEIGHT = 20;
+const EXPANDED_HEADER_HEIGHT = HEADER_HEIGHT + COL_HEADER_HEIGHT;
+const ROW_HEIGHT = 22;
+
+const COURIER_SHORT_LABELS: Record<CourierCode, string> = {
+  'LEX/Lazada': 'LEX',
+  'SPX/Shopee': 'SPX',
+  'Flash Express': 'Flash',
+  'J&T Express': 'J&T',
+  XDE: 'XDE',
+  'YTO Express': 'YTO',
+  'J&T Cargo': 'Cargo',
+  'Ninja Van': 'Ninja',
+  'Drop Off': 'Drop',
+};
 
 function formatTodayLabel(dateKey: string): string {
   const parts = dateKey.split('-');
@@ -173,6 +187,9 @@ const DateSectionHeader = React.memo(function DateSectionHeader({
   count,
   expanded,
   isRefundList,
+  selectionMode,
+  courierWidth,
+  timeWidth,
   onToggleDate,
 }: {
   dateKey: string;
@@ -180,52 +197,86 @@ const DateSectionHeader = React.memo(function DateSectionHeader({
   count: number;
   expanded: boolean;
   isRefundList: boolean;
+  selectionMode: boolean;
+  courierWidth: number;
+  timeWidth: number;
   onToggleDate: (dateKey: string, currentlyExpanded: boolean) => void;
 }) {
   return (
-    <Pressable
-      onPress={() => onToggleDate(dateKey, expanded)}
-      accessibilityRole="button"
-      accessibilityState={{ expanded }}
-      style={[
-        styles.sectionHeader,
-        isRefundList ? styles.sectionHeaderRefund : styles.sectionHeaderNormal,
-      ]}
-    >
-      <View style={styles.sectionHeaderLeft}>
-        <MaterialIcons
-          name={expanded ? 'expand-more' : 'chevron-right'}
-          size={18}
-          color={isRefundList ? '#0F294D' : '#334155'}
-        />
-        <Text
-          allowFontScaling={false}
-          numberOfLines={1}
-          style={[
-            styles.sectionHeaderTitle,
-            isRefundList ? styles.sectionHeaderTextRefund : styles.sectionHeaderTextNormal,
-          ]}
-        >
-          {heading}
-        </Text>
-      </View>
-      <View
+    <View style={styles.stickySectionWrap}>
+      <Pressable
+        onPress={() => onToggleDate(dateKey, expanded)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
         style={[
-          styles.sectionCountBadge,
-          isRefundList ? styles.sectionCountBadgeRefund : styles.sectionCountBadgeNormal,
+          styles.sectionHeader,
+          isRefundList ? styles.sectionHeaderRefund : styles.sectionHeaderNormal,
         ]}
       >
-        <Text
-          allowFontScaling={false}
+        <View style={styles.sectionHeaderLeft}>
+          <MaterialIcons
+            name={expanded ? 'expand-more' : 'chevron-right'}
+            size={16}
+            color={isRefundList ? '#0F294D' : '#334155'}
+          />
+          <Text
+            allowFontScaling={false}
+            numberOfLines={1}
+            style={[
+              styles.sectionHeaderTitle,
+              isRefundList ? styles.sectionHeaderTextRefund : styles.sectionHeaderTextNormal,
+            ]}
+          >
+            {heading}
+          </Text>
+        </View>
+        <View
           style={[
-            styles.sectionHeaderCount,
-            isRefundList ? styles.sectionHeaderTextRefund : styles.sectionHeaderCountNormal,
+            styles.sectionCountBadge,
+            isRefundList ? styles.sectionCountBadgeRefund : styles.sectionCountBadgeNormal,
           ]}
         >
-          {count}
-        </Text>
-      </View>
-    </Pressable>
+          <Text
+            allowFontScaling={false}
+            style={[
+              styles.sectionHeaderCount,
+              isRefundList ? styles.sectionHeaderTextRefund : styles.sectionHeaderCountNormal,
+            ]}
+          >
+            {count}
+          </Text>
+        </View>
+      </Pressable>
+
+      {expanded ? (
+        <View style={styles.tableHeader}>
+          <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderNum]}>
+            {selectionMode ? '✓' : '#'}
+          </Text>
+          <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderImg]}>
+            IMG
+          </Text>
+          <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderCode]}>
+            TRACKING
+          </Text>
+          <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderSku]}>
+            SKU
+          </Text>
+          <Text
+            allowFontScaling={false}
+            style={[styles.colHeaderText, styles.colHeaderCourier, { width: courierWidth }]}
+          >
+            COURIER
+          </Text>
+          <Text
+            allowFontScaling={false}
+            style={[styles.colHeaderText, styles.colHeaderTime, { width: timeWidth }]}
+          >
+            TIME
+          </Text>
+        </View>
+      ) : null}
+    </View>
   );
 });
 
@@ -258,6 +309,7 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
 }) {
   const brand = COURIER_COLORS[parcel.courier];
   const dotColor = syncDotColor(parcel.syncStatus);
+  const skuLabel = parcel.sku?.trim() || '—';
 
   return (
     <Pressable
@@ -284,7 +336,7 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
         >
           <MaterialIcons
             name={isSelected ? 'check-box' : 'check-box-outline-blank'}
-            size={17}
+            size={15}
             color={isSelected ? '#047857' : '#94A3B8'}
           />
         </Pressable>
@@ -306,7 +358,7 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
         >
           <MaterialIcons
             name={hasImage ? 'image' : 'add-a-photo'}
-            size={11}
+            size={10}
             color={hasImage ? '#006C49' : '#64748B'}
           />
         </Pressable>
@@ -323,6 +375,17 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
         </Text>
       </View>
 
+      <View style={styles.skuCol}>
+        <Text
+          allowFontScaling={false}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={[styles.skuText, !parcel.sku?.trim() && styles.skuTextEmpty]}
+        >
+          {skuLabel}
+        </Text>
+      </View>
+
       <View style={[styles.courierCol, { width: courierWidth }]}>
         <View
           style={[
@@ -335,7 +398,7 @@ const ParcelTableRow = React.memo(function ParcelTableRow({
             numberOfLines={1}
             style={[styles.courierText, { color: brand.tintText }]}
           >
-            {parcel.courier}
+            {COURIER_SHORT_LABELS[parcel.courier]}
           </Text>
         </View>
       </View>
@@ -355,8 +418,8 @@ export default function FileExplorerScreen() {
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
   const isCompact = screenWidth < 380;
-  const courierWidth = isCompact ? 68 : 78;
-  const timeWidth = isCompact ? 62 : 68;
+  const courierWidth = isCompact ? 44 : 48;
+  const timeWidth = isCompact ? 52 : 56;
   const isFocused = useIsFocused();
 
   const activeListType = useScannerStore((s) => s.activeListType);
@@ -715,13 +778,14 @@ export default function FileExplorerScreen() {
   }, [rootSummary.activeBatchFolder, activeListType, setActiveFolder, router]);
 
   // Build table rows ONLY when inside a folder or viewing Unfiled
-  const { courierCounts, filteredParcels, flatItems, itemLayouts } = useMemo(() => {
+  const { courierCounts, filteredParcels, flatItems, itemLayouts, expandedHeaderIndices } = useMemo(() => {
     if (!isInsideDirectory) {
       return {
         courierCounts: new Map<CourierCode, number>(),
         filteredParcels: [] as ParcelRecord[],
         flatItems: [] as TableListItem[],
         itemLayouts: [] as ItemLayoutEntry[],
+        expandedHeaderIndices: [] as number[],
       };
     }
 
@@ -758,12 +822,14 @@ export default function FileExplorerScreen() {
 
     const items: TableListItem[] = [];
     const layouts: ItemLayoutEntry[] = [];
+    const expandedIndices: number[] = [];
     let offset = 0;
     let dateIdx = 0;
 
     for (const [dateKey, bucket] of groups.entries()) {
       const expandKey = `${activeListType}:${activeFolder?.id ?? 'unfiled'}:${dateKey}`;
       const isExpanded = q.length > 0 ? true : expandKey in expandedDates ? expandedDates[expandKey] : dateIdx === 0;
+      const hdrHeight = isExpanded ? EXPANDED_HEADER_HEIGHT : HEADER_HEIGHT;
       const hdrItem: TableListItem = {
         kind: 'header',
         id: `hdr-${expandKey}`,
@@ -773,9 +839,12 @@ export default function FileExplorerScreen() {
         expanded: isExpanded,
         isRefundList,
       };
+      if (isExpanded) {
+        expandedIndices.push(items.length);
+      }
       items.push(hdrItem);
-      layouts.push({ length: HEADER_HEIGHT, offset, item: hdrItem });
-      offset += HEADER_HEIGHT;
+      layouts.push({ length: hdrHeight, offset, item: hdrItem });
+      offset += hdrHeight;
 
       if (isExpanded) {
         let rowNum = 1;
@@ -797,7 +866,13 @@ export default function FileExplorerScreen() {
       dateIdx += 1;
     }
 
-    return { courierCounts: counts, filteredParcels: filtered, flatItems: items, itemLayouts: layouts };
+    return {
+      courierCounts: counts,
+      filteredParcels: filtered,
+      flatItems: items,
+      itemLayouts: layouts,
+      expandedHeaderIndices: expandedIndices,
+    };
   }, [
     isInsideDirectory,
     folderParcels,
@@ -1107,6 +1182,9 @@ export default function FileExplorerScreen() {
             count={item.count}
             expanded={item.expanded}
             isRefundList={item.isRefundList}
+            selectionMode={selectionMode}
+            courierWidth={courierWidth}
+            timeWidth={timeWidth}
             onToggleDate={handleToggleDate}
           />
         );
@@ -1171,6 +1249,10 @@ export default function FileExplorerScreen() {
   if (!hasSubfoldersHeader) {
     listHeaderHeightRef.current = 0;
   }
+  const stickyHeaderIndices = useMemo(() => {
+    const offset = hasSubfoldersHeader ? 1 : 0;
+    return expandedHeaderIndices.map((idx) => idx + offset);
+  }, [expandedHeaderIndices, hasSubfoldersHeader]);
 
   const copyMenuItems =
     copyMenuTarget === 'selected'
@@ -1693,31 +1775,6 @@ export default function FileExplorerScreen() {
             </View>
           ) : null}
 
-          {/* Table Column Header: # | IMG | TRACKING CODE | COURIER | TIME */}
-          <View style={styles.tableHeader}>
-            <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderNum]}>
-              {selectionMode ? '✓' : '#'}
-            </Text>
-            <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderImg]}>
-              IMG
-            </Text>
-            <Text allowFontScaling={false} style={[styles.colHeaderText, styles.colHeaderCode]}>
-              TRACKING CODE
-            </Text>
-            <Text
-              allowFontScaling={false}
-              style={[styles.colHeaderText, styles.colHeaderCourier, { width: courierWidth }]}
-            >
-              COURIER
-            </Text>
-            <Text
-              allowFontScaling={false}
-              style={[styles.colHeaderText, styles.colHeaderTime, { width: timeWidth }]}
-            >
-              TIME
-            </Text>
-          </View>
-
           <View
             ref={flatListWrapRef}
             onLayout={() => {
@@ -1734,6 +1791,7 @@ export default function FileExplorerScreen() {
               renderItem={renderItem}
               scrollEnabled={!isDragSelecting}
               getItemLayout={getItemLayout}
+              stickyHeaderIndices={stickyHeaderIndices}
               onScrollBeginDrag={() => {
                 if (scrollSettleTimerRef.current) {
                   clearTimeout(scrollSettleTimerRef.current);
@@ -1757,7 +1815,7 @@ export default function FileExplorerScreen() {
               initialNumToRender={34}
               maxToRenderPerBatch={18}
               windowSize={5}
-              removeClippedSubviews={Platform.OS === 'android' && !isDragSelecting}
+              removeClippedSubviews={false}
               contentContainerStyle={
                 flatItems.length === 0 ? styles.emptyContainer : styles.listContent
               }
@@ -2367,26 +2425,32 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#FFFFFF',
   },
+  stickySectionWrap: {
+    backgroundColor: '#FFFFFF',
+    zIndex: 2,
+    elevation: 2,
+  },
   tableHeader: {
+    height: COL_HEADER_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#F1F5F9',
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    borderBottomColor: '#CBD5E1',
+    paddingHorizontal: 6,
   },
   colHeaderText: {
     fontFamily: 'Inter_600SemiBold',
-    fontSize: 9,
-    letterSpacing: 0.4,
+    fontSize: 7.5,
+    letterSpacing: 0.25,
     color: '#475569',
   },
-  colHeaderNum: { width: 28, textAlign: 'center' },
-  colHeaderImg: { width: 24, textAlign: 'center' },
-  colHeaderCode: { flex: 1, paddingLeft: 5 },
-  colHeaderCourier: { width: 78, textAlign: 'center' },
-  colHeaderTime: { width: 68, textAlign: 'right' },
+  colHeaderNum: { width: 22, textAlign: 'center' },
+  colHeaderImg: { width: 20, textAlign: 'center' },
+  colHeaderCode: { flex: 1.6, paddingLeft: 4 },
+  colHeaderSku: { flex: 1, paddingLeft: 4 },
+  colHeaderCourier: { width: 48, textAlign: 'center' },
+  colHeaderTime: { width: 56, textAlign: 'right' },
   listContent: { paddingBottom: 152 },
   emptyContainer: { paddingBottom: 152, flexGrow: 1 },
   sectionHeader: {
@@ -2394,18 +2458,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     borderBottomWidth: 1,
     borderBottomColor: '#CBD5E1',
   },
   sectionHeaderNormal: { backgroundColor: '#E2E8F0' },
   sectionHeaderRefund: { backgroundColor: '#EFF6FF' },
   sectionHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 },
-  sectionHeaderTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 11.5, flex: 1 },
+  sectionHeaderTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 10.5, flex: 1 },
   sectionCountBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 },
   sectionCountBadgeNormal: { backgroundColor: 'rgba(255,255,255,0.75)' },
   sectionCountBadgeRefund: { backgroundColor: '#DBEAFE' },
-  sectionHeaderCount: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 10.5, fontVariant: ['tabular-nums'] },
+  sectionHeaderCount: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 9.5, fontVariant: ['tabular-nums'] },
   sectionHeaderTextNormal: { color: '#0F172A' },
   sectionHeaderCountNormal: { color: '#334155' },
   sectionHeaderTextRefund: { color: '#0F294D' },
@@ -2416,22 +2480,22 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#E2E8F0',
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
   },
   rowSelected: { backgroundColor: '#ECFDF5' },
-  checkboxCol: { width: 28, alignItems: 'center', justifyContent: 'center' },
+  checkboxCol: { width: 22, alignItems: 'center', justifyContent: 'center' },
   numText: {
-    width: 28,
+    width: 22,
     fontFamily: 'JetBrainsMono_500Medium',
-    fontSize: 10,
+    fontSize: 8,
     color: '#64748B',
     textAlign: 'center',
     fontVariant: ['tabular-nums'],
   },
-  imgCol: { width: 24, alignItems: 'center', justifyContent: 'center' },
+  imgCol: { width: 20, alignItems: 'center', justifyContent: 'center' },
   photoBtn: {
-    width: 18,
-    height: 18,
+    width: 16,
+    height: 16,
     borderRadius: 4,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2439,19 +2503,22 @@ const styles = StyleSheet.create({
   },
   photoBtnSaved: { backgroundColor: '#ECFDF5', borderColor: 'rgba(16, 185, 129, 0.35)' },
   photoBtnEmpty: { backgroundColor: '#F1F5F9', borderColor: '#E2E8F0' },
-  codeCol: { flex: 1, minWidth: 0, paddingLeft: 5, paddingRight: 4 },
-  trackingText: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 10.5, color: '#0F172A' },
-  courierCol: { width: 78, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
-  courierBadge: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4, borderWidth: 1, maxWidth: '100%' },
-  courierText: { fontFamily: 'Inter_600SemiBold', fontSize: 9 },
-  timeCol: { width: 68, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 3 },
+  codeCol: { flex: 1.6, minWidth: 0, paddingLeft: 4, paddingRight: 3 },
+  trackingText: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 8.5, color: '#0F172A' },
+  skuCol: { flex: 1, minWidth: 0, paddingLeft: 4, paddingRight: 3 },
+  skuText: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 8, color: '#334155' },
+  skuTextEmpty: { color: '#94A3B8' },
+  courierCol: { width: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 1 },
+  courierBadge: { paddingHorizontal: 4, paddingVertical: 1, borderRadius: 4, borderWidth: 1, maxWidth: '100%' },
+  courierText: { fontFamily: 'Inter_600SemiBold', fontSize: 7.5 },
+  timeCol: { width: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2 },
   timeText: {
     fontFamily: 'JetBrainsMono_500Medium',
-    fontSize: 9.5,
+    fontSize: 8,
     color: '#475569',
     fontVariant: ['tabular-nums'],
   },
-  syncDot: { width: 5, height: 5, borderRadius: 2.5 },
+  syncDot: { width: 4, height: 4, borderRadius: 2 },
   fabWrap: { position: 'absolute', right: 16, zIndex: 45 },
   fabButton: {
     width: 52,
