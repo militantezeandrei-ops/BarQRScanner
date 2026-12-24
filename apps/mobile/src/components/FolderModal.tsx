@@ -67,7 +67,7 @@ export function FolderModal({
   const isClosingRef = useRef(false);
 
   const isRefund = listType === 'refund';
-  const accentBg = isRefund ? '#EF4444' : '#10B981';
+  const accentBg = isRefund ? '#4F46E5' : '#10B981';
   const accentText = isRefund ? '#FFFFFF' : '#002113';
 
   useEffect(() => {
@@ -249,13 +249,13 @@ export function FolderModal({
               <View
                 style={[
                   styles.iconCircle,
-                  { backgroundColor: isRefund ? '#FEF2F2' : '#ECFDF5' },
+                  { backgroundColor: isRefund ? '#EEF2FF' : '#ECFDF5' },
                 ]}
               >
                 <MaterialIcons
                   name={mode === 'create' ? 'create-new-folder' : 'folder'}
                   size={20}
-                  color={isRefund ? '#DC2626' : '#006C49'}
+                  color={isRefund ? '#4338CA' : '#006C49'}
                 />
               </View>
               <View style={styles.titleTextCol}>
@@ -494,7 +494,7 @@ export function FolderModal({
                       <MaterialIcons
                         name="folder"
                         size={14}
-                        color={selected ? accentText : isRefund ? '#DC2626' : '#006C49'}
+                        color={selected ? accentText : isRefund ? '#4338CA' : '#006C49'}
                       />
                       <Text
                         numberOfLines={1}

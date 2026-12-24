@@ -673,6 +673,19 @@ export function formatDateTime(isoDate: string): string {
   return `${formatDateFolder(isoDate)} ${formatTimeHms(isoDate)}`;
 }
 
+export function formatTime12h(isoDate: string): string {
+  const d = new Date(isoDate);
+  const rawHour = d.getHours();
+  const period = rawHour >= 12 ? 'PM' : 'AM';
+  const hour12 = rawHour % 12 === 0 ? 12 : rawHour % 12;
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hour12}:${mm} ${period}`;
+}
+
+export function formatDateTime12h(isoDate: string): string {
+  return `${formatDateFolder(isoDate)} ${formatTime12h(isoDate)}`;
+}
+
 export function formatDateHeading(dateKey: string, referenceDate: Date = new Date()): string {
   const todayKey = formatDateFolder(referenceDate.toISOString());
   const yesterday = new Date(

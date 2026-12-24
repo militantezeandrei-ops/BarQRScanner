@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { formatTimeHms } from '@scantrack/shared';
+import { formatTime12h } from '@scantrack/shared';
 import { useScannerStore } from '../src/store/useScannerStore';
 import { exportParcelsToCsvAndShare } from '../src/lib/exportService';
 import { ScreenHeader } from '../src/components/ScreenHeader';
@@ -118,9 +118,9 @@ export default function BatchManagementScreen() {
                 <Text className="font-medium text-lg text-light-on-surface">
                   {activeBatch.name}
                 </Text>
-                <Text className="font-sans text-xs text-light-on-surface-variant">
+                <Text className="font-mono text-xs text-light-on-surface-variant">
                   {activeBatch.parcelCount} parcels · {activeBatch.duplicateCount} duplicates
-                  blocked · Started {formatTimeHms(activeBatch.startedAt).slice(0, 5)}
+                  blocked · Started {formatTime12h(activeBatch.startedAt)}
                 </Text>
               </View>
 
@@ -169,9 +169,9 @@ export default function BatchManagementScreen() {
                 </View>
 
                 <Text className="font-medium text-base text-light-on-surface">{batch.name}</Text>
-                <Text className="font-sans text-xs text-light-on-surface-variant">
+                <Text className="font-mono text-xs text-light-on-surface-variant">
                   {batch.parcelCount} parcels · {batch.imageCount} images · Closed{' '}
-                  {batch.closedAt ? formatTimeHms(batch.closedAt).slice(0, 5) : '--:--'}
+                  {batch.closedAt ? formatTime12h(batch.closedAt) : '--:--'}
                 </Text>
 
                 <View className="flex-row justify-end pt-1">

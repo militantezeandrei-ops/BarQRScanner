@@ -75,11 +75,11 @@ export function FolderPickerPopup({
   const isClosingRef = useRef(false);
 
   const isRefund = listType === 'refund';
-  const accentBg = isRefund ? '#EF4444' : '#10B981';
+  const accentBg = isRefund ? '#4F46E5' : '#10B981';
   const accentText = isRefund ? '#FFFFFF' : '#002113';
-  const accentTintBg = isRefund ? '#FEF2F2' : '#ECFDF5';
-  const accentTintBorder = isRefund ? '#FECACA' : '#A7F3D0';
-  const accentIconColor = isRefund ? '#DC2626' : '#047857';
+  const accentTintBg = isRefund ? '#EEF2FF' : '#ECFDF5';
+  const accentTintBorder = isRefund ? '#C7D2FE' : '#A7F3D0';
+  const accentIconColor = isRefund ? '#4338CA' : '#047857';
 
   const activeFolder = selectedFolderId
     ? folders.find((f) => f.id === selectedFolderId) ?? null

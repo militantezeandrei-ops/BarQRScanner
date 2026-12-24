@@ -1,5 +1,5 @@
 import Papa from 'papaparse';
-import { formatDateFolder, formatTimeHms } from './courier';
+import { formatDateFolder, formatTime12h } from './courier';
 import { CsvExportRow, ParcelRecord } from './types';
 
 export const CSV_COLUMNS: (keyof CsvExportRow)[] = [
@@ -27,7 +27,7 @@ export function mapParcelsToCsvRows(parcels: ParcelRecord[]): CsvExportRow[] {
     sku: p.sku ?? '',
     barcode_format: p.barcodeFormat,
     scan_date: formatDateFolder(p.scannedAt),
-    scan_time: formatTimeHms(p.scannedAt),
+    scan_time: formatTime12h(p.scannedAt),
     status: p.status,
   }));
 }

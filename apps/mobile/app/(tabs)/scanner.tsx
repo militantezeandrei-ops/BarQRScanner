@@ -127,6 +127,7 @@ export default function LiveScannerScreen() {
   const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
   const [boxFeedback, setBoxFeedback] = useState<ReticleBoxFeedback | null>(null);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [reticleMaskRect, setReticleMaskRect] = useState<RectBox | null>(null);
 
   const selectedCourierCount = useScannerStore((s) =>
     s.activeListType === 'refund'
@@ -362,12 +363,22 @@ export default function LiveScannerScreen() {
         }
         reticleBoxRef.current?.measureInWindow((retX, retY, retW, retH) => {
           if (retW > 0 && retH > 0 && camW > 0 && camH > 0) {
-            reticleRectRef.current = {
-              x: retX - camX,
-              y: retY - camY,
-              width: retW,
-              height: retH,
+            const nextRect: RectBox = {
+              x: Math.round(retX - camX),
+              y: Math.round(retY - camY),
+              width: Math.round(retW),
+              height: Math.round(retH),
             };
+            reticleRectRef.current = nextRect;
+            setReticleMaskRect((prev) =>
+              prev &&
+              prev.x === nextRect.x &&
+              prev.y === nextRect.y &&
+              prev.width === nextRect.width &&
+              prev.height === nextRect.height
+                ? prev
+                : nextRect
+            );
           }
         });
       });
@@ -791,13 +802,13 @@ export default function LiveScannerScreen() {
     : wrongCourierNotice || ignoredNotice
     ? '#F59E0B'
     : isRefundMode
-    ? '#EF4444'
+    ? '#6366F1'
     : activeBrand.bg;
 
   const badgeBgColor = isPaused
     ? '#F59E0B'
     : isRefundMode
-    ? '#EF4444'
+    ? '#4F46E5'
     : activeBrand.bg;
   const badgeTextColor = isPaused
     ? '#1C1917'
@@ -844,7 +855,57 @@ export default function LiveScannerScreen() {
             ) : null}
           </View>
         )}
-        <View className="absolute inset-0 bg-dark-surface/25" pointerEvents="none" />
+        {/* Dark Translucent Cutout Overlay — leaves the 4:3 scan reticle bright and unobstructed */}
+        {reticleMaskRect ? (
+          <View className="absolute inset-0" pointerEvents="none">
+            <View
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                height: Math.max(0, reticleMaskRect.y),
+                backgroundColor: 'rgba(11, 15, 20, 0.66)',
+              }}
+            />
+            <View
+              style={{
+                position: 'absolute',
+                top: reticleMaskRect.y,
+                left: 0,
+                width: Math.max(0, reticleMaskRect.x),
+                height: reticleMaskRect.height,
+                backgroundColor: 'rgba(11, 15, 20, 0.66)',
+              }}
+            />
+            <View
+              style={{
+                position: 'absolute',
+                top: reticleMaskRect.y,
+                left: reticleMaskRect.x + reticleMaskRect.width,
+                right: 0,
+                height: reticleMaskRect.height,
+                backgroundColor: 'rgba(11, 15, 20, 0.66)',
+              }}
+            />
+            <View
+              style={{
+                position: 'absolute',
+                top: reticleMaskRect.y + reticleMaskRect.height,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: 'rgba(11, 15, 20, 0.66)',
+              }}
+            />
+          </View>
+        ) : (
+          <View
+            style={{ backgroundColor: 'rgba(11, 15, 20, 0.45)' }}
+            className="absolute inset-0"
+            pointerEvents="none"
+          />
+        )}
       </View>
 
       {/* Top HUD */}
@@ -873,9 +934,14 @@ export default function LiveScannerScreen() {
             <Pressable
               onPress={handleToggleRefundMode}
               accessibilityLabel="Toggle Refund/Cancel scan mode"
+              style={
+                isRefundMode
+                  ? { backgroundColor: '#4F46E5', borderColor: '#6366F1' }
+                  : undefined
+              }
               className={`flex-row items-center gap-1 px-3 py-1.5 rounded-full border ${
                 isRefundMode
-                  ? 'bg-duplicate border-duplicate'
+                  ? ''
                   : 'bg-dark-surface/80 border-dark-outline'
               }`}
             >
@@ -919,12 +985,12 @@ export default function LiveScannerScreen() {
             style={{
               backgroundColor: activeFolder
                 ? isRefundMode
-                  ? 'rgba(239, 68, 68, 0.92)'
+                  ? 'rgba(79, 70, 229, 0.92)'
                   : 'rgba(16, 185, 129, 0.92)'
                 : 'rgba(11, 15, 20, 0.78)',
               borderColor: activeFolder
                 ? isRefundMode
-                  ? '#FCA5A5'
+                  ? '#A5B4FC'
                   : '#6EE7B7'
                 : 'rgba(148, 163, 184, 0.45)',
             }}
@@ -955,14 +1021,14 @@ export default function LiveScannerScreen() {
             <View
               style={{
                 backgroundColor: 'rgba(11, 15, 20, 0.78)',
-                borderColor: isRefundMode ? 'rgba(239, 68, 68, 0.6)' : 'rgba(16, 185, 129, 0.6)',
+                borderColor: isRefundMode ? 'rgba(99, 102, 241, 0.65)' : 'rgba(16, 185, 129, 0.6)',
               }}
               className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-full border"
             >
               <MaterialIcons
                 name="all-inclusive"
                 size={12}
-                color={isRefundMode ? '#FCA5A5' : '#6EE7B7'}
+                color={isRefundMode ? '#A5B4FC' : '#6EE7B7'}
               />
               <Text className="font-semibold text-[10.5px] leading-[13px] text-dark-on-surface">
                 Any Courier
@@ -972,7 +1038,10 @@ export default function LiveScannerScreen() {
         </View>
 
         {isRefundMode ? (
-          <View className="flex-row items-center justify-center gap-1.5 bg-duplicate/90 rounded-full px-3 py-1">
+          <View
+            style={{ backgroundColor: 'rgba(79, 70, 229, 0.92)' }}
+            className="flex-row items-center justify-center gap-1.5 rounded-full px-3 py-1"
+          >
             <MaterialIcons name="assignment-return" size={14} color="#FFFFFF" />
             <Text className="font-medium text-xs text-white" numberOfLines={1}>
               {activeFolder
@@ -1133,7 +1202,7 @@ export default function LiveScannerScreen() {
             ) : (
               <View
                 style={{
-                  backgroundColor: isRefundMode ? 'rgba(239,68,68,0.75)' : activeBrand.bg,
+                  backgroundColor: isRefundMode ? 'rgba(99,102,241,0.85)' : activeBrand.bg,
                   opacity: 0.7,
                 }}
                 className="w-10 h-0.5 rounded-full"
@@ -1153,9 +1222,9 @@ export default function LiveScannerScreen() {
               >
                 <View
                   style={{
-                    backgroundColor: 'rgba(11, 15, 20, 0.80)',
+                    backgroundColor: 'rgba(11, 15, 20, 0.84)',
                     borderWidth: 1,
-                    borderColor: isRefundMode ? 'rgba(239, 68, 68, 0.75)' : activeBrand.bg,
+                    borderColor: isRefundMode ? 'rgba(99, 102, 241, 0.85)' : activeBrand.bg,
                   }}
                   className="flex-row items-center gap-1.5 rounded-full px-3 py-1"
                 >
@@ -1164,7 +1233,7 @@ export default function LiveScannerScreen() {
                       width: 6,
                       height: 6,
                       borderRadius: 3,
-                      backgroundColor: isRefundMode ? '#EF4444' : activeBrand.bg,
+                      backgroundColor: isRefundMode ? '#6366F1' : activeBrand.bg,
                     }}
                   />
                   <Text allowFontScaling={false} className="font-mono text-xs text-dark-on-surface" numberOfLines={1}>
@@ -1185,15 +1254,15 @@ export default function LiveScannerScreen() {
           <Pressable
             onPress={() => setFolderModalOpen(true)}
             style={{
-              backgroundColor: 'rgba(11, 15, 20, 0.84)',
-              borderColor: isRefundMode ? 'rgba(239, 68, 68, 0.75)' : 'rgba(16, 185, 129, 0.75)',
+              backgroundColor: 'rgba(11, 15, 20, 0.86)',
+              borderColor: isRefundMode ? 'rgba(99, 102, 241, 0.85)' : 'rgba(16, 185, 129, 0.75)',
             }}
             className="w-full max-w-[320px] rounded-full border px-4 py-2.5 flex-row items-center justify-center gap-2"
           >
             <MaterialIcons
               name="bolt"
               size={18}
-              color={isRefundMode ? '#FCA5A5' : '#6EE7B7'}
+              color={isRefundMode ? '#A5B4FC' : '#6EE7B7'}
             />
             <View className="flex-1 min-w-0">
               <Text
@@ -1253,11 +1322,16 @@ export default function LiveScannerScreen() {
                 params: { id: lastFeedback.originalParcel?.id ?? lastFeedback.parcel.id },
               })
             }
+            style={
+              lastFeedback.type !== 'duplicate' && lastFeedback.parcel.listType === 'refund'
+                ? { backgroundColor: '#4F46E5' }
+                : undefined
+            }
             className={`w-full max-w-[330px] rounded-xl px-3.5 py-2.5 flex-row items-center justify-between gap-2.5 ${
               lastFeedback.type === 'duplicate'
                 ? 'bg-duplicate'
                 : lastFeedback.parcel.listType === 'refund'
-                ? 'bg-duplicate'
+                ? ''
                 : 'bg-emerald'
             }`}
           >

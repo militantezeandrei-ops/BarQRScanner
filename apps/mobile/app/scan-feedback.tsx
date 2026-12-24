@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { formatTimeHms } from '@scantrack/shared';
+import { formatTime12h } from '@scantrack/shared';
 import { useScannerStore } from '../src/store/useScannerStore';
 import { ScreenHeader } from '../src/components/ScreenHeader';
 import { ImageActionIcon } from '../src/components/ImageActionIcon';
@@ -76,8 +76,8 @@ export default function ScanFeedbackScreen() {
                 <Text className="font-mono-bold text-base text-dark-on-surface" numberOfLines={1}>
                   {verifiedSample.trackingNumber}
                 </Text>
-                <Text className="font-sans text-xs text-dark-on-surface-variant">
-                  {verifiedSample.courier} · {formatTimeHms(verifiedSample.scannedAt)}
+                <Text className="font-mono text-xs text-dark-on-surface-variant">
+                  {verifiedSample.courier} · {formatTime12h(verifiedSample.scannedAt)}
                 </Text>
               </View>
             </View>
@@ -126,14 +126,14 @@ export default function ScanFeedbackScreen() {
                 <Text className="font-mono-bold text-base text-dark-on-surface" numberOfLines={1}>
                   {dupSample.trackingNumber}
                 </Text>
-                <Text className="font-sans text-xs text-dark-error">
+                <Text className="font-mono text-xs text-dark-error">
                   {dupOriginalList
                     ? `Already in ${
                         dupOriginalList === 'refund' ? 'Refund/Cancel' : 'Scans'
-                      } · ${formatTimeHms(
+                      } · ${formatTime12h(
                         dupSample.duplicateOriginalTime ?? dupSample.scannedAt
                       )}`
-                    : `Already scanned at ${formatTimeHms(
+                    : `Already scanned at ${formatTime12h(
                         dupSample.duplicateOriginalTime ?? dupSample.scannedAt
                       )}`}
                 </Text>

@@ -7,11 +7,12 @@ import {
   View,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import {
   CourierCode,
   COURIER_COLORS,
   FolderRecord,
-  formatTimeHms,
+  formatTime12h,
   ParcelRecord,
 } from '@scantrack/shared';
 
@@ -34,8 +35,6 @@ export interface RootHomeViewProps {
   activeBatchFolderId: string | null;
   courierMix: Array<{ courier: CourierCode; count: number }>;
   isTodayMix: boolean;
-  selectedRootCourier: CourierCode | null;
-  onToggleRootCourier: (courier: CourierCode) => void;
   rootSearch: string;
   searchMatchedParcels: ParcelRecord[];
   onOpenParcel: (id: string) => void;
@@ -46,7 +45,6 @@ export interface RootHomeViewProps {
   onOpenFolder: (folderId: string) => void;
   onQuickScanFolder: (folderId: string) => void;
   onManageFolder: (folder: FolderRecord) => void;
-  onCopyFolder: (folder: FolderRecord) => void;
   onOpenUnfiled: () => void;
 }
 
@@ -62,13 +60,21 @@ const COURIER_SHORT_LABELS: Record<CourierCode, string> = {
   'Drop Off': 'Drop Off',
 };
 
-function formatCourierSummary(
+function formatCompactCourierSummary(
   summary: Array<{ courier: CourierCode; count: number }>
 ): string {
   return summary
-    .slice(0, 4)
+    .slice(0, 2)
     .map((entry) => `${entry.count} ${COURIER_SHORT_LABELS[entry.courier]}`)
     .join(' · ');
+}
+
+function chunkIntoPairs<T>(items: T[]): Array<[T, T | null]> {
+  const rows: Array<[T, T | null]> = [];
+  for (let i = 0; i < items.length; i += 2) {
+    rows.push([items[i], items[i + 1] ?? null]);
+  }
+  return rows;
 }
 
 const RootFolderCard = React.memo(function RootFolderCard({
@@ -77,35 +83,35 @@ const RootFolderCard = React.memo(function RootFolderCard({
   onOpenFolder,
   onQuickScanFolder,
   onManageFolder,
-  onCopyFolder,
 }: {
   item: RootFolderSummary;
   isRefundList: boolean;
   onOpenFolder: (folderId: string) => void;
   onQuickScanFolder: (folderId: string) => void;
   onManageFolder: (folder: FolderRecord) => void;
-  onCopyFolder: (folder: FolderRecord) => void;
 }) {
   const { folder, totalCount, subfolderCount, lastScanTime, dominantCourier, courierSummary } = item;
 
-  let iconBg = '#ECFDF5';
-  let iconColor = '#065F46';
-  if (isRefundList) {
-    iconBg = '#FEF2F2';
-    iconColor = '#991B1B';
-  } else if (!folder.anyCourier && dominantCourier) {
-    const brand = COURIER_COLORS[dominantCourier];
-    iconBg = brand.tintBg;
-    iconColor = brand.tintText;
-  } else if (folder.anyCourier) {
-    iconBg = '#F1F5F9';
-    iconColor = '#475569';
-  }
+  // Universal big gradient folder card: Navy -> Deep Slate for Scans; Deep Slate -> Cool Indigo-Slate for Refund
+  const gradientColors: [string, string, string] = isRefundList
+    ? ['#1E293B', '#2C3552', '#3F4B6B']
+    : ['#0F1D3A', '#1E293B', '#334155'];
+  const cardBorderColor = isRefundList ? '#64748B' : '#475569';
+  const iconBoxBg = isRefundList ? '#312E81' : '#1E3A5F';
+  const iconColor = isRefundList ? '#A5B4FC' : '#34D399';
+  const countColor = isRefundList ? '#A5B4FC' : '#34D399';
+  const scanBtnBg = isRefundList ? '#6366F1' : '#10B981';
+  const scanIconColor = isRefundList ? '#FFFFFF' : '#002113';
+  const badgeBg = isRefundList ? 'rgba(99, 102, 241, 0.24)' : 'rgba(16, 185, 129, 0.20)';
+  const badgeBorder = isRefundList ? 'rgba(165, 180, 252, 0.45)' : 'rgba(110, 231, 183, 0.40)';
+  const badgeText = isRefundList ? '#E0E7FF' : '#D1FAE5';
 
-  const scanBtnBg = isRefundList ? '#DC2626' : '#006C49';
-  const countColor = isRefundList ? '#DC2626' : '#006C49';
-  const showRefundFooter = isRefundList && totalCount > 0;
-  const dominantBrand = dominantCourier ? COURIER_COLORS[dominantCourier] : null;
+  const summaryText =
+    courierSummary.length > 0
+      ? formatCompactCourierSummary(courierSummary)
+      : totalCount > 0
+      ? `${totalCount} item${totalCount === 1 ? '' : 's'}`
+      : 'Empty';
 
   return (
     <Pressable
@@ -113,130 +119,116 @@ const RootFolderCard = React.memo(function RootFolderCard({
       onLongPress={() => onManageFolder(folder)}
       accessibilityRole="button"
       accessibilityLabel={`Open folder ${folder.name}`}
-      style={({ pressed }) => [styles.folderCard, pressed && styles.cardPressed]}
+      style={({ pressed }) => [styles.gridCardPressable, pressed && styles.cardPressed]}
     >
-      <View style={styles.folderCardTopRow}>
-        <View style={styles.folderCardLeft}>
-          <View style={[styles.folderIconBox, { backgroundColor: iconBg }]}>
-            <MaterialIcons name="folder" size={21} color={iconColor} />
+      <LinearGradient
+        colors={gradientColors}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={[styles.folderGradientCard, { borderColor: cardBorderColor }]}
+      >
+        {/* Top Action Row: Icon Box | Quick Scan QR + Options */}
+        <View style={styles.cardTopRow}>
+          <View style={[styles.folderIconBox, { backgroundColor: iconBoxBg }]}>
+            <MaterialIcons name="folder" size={20} color={iconColor} />
           </View>
 
-          <View style={styles.folderInfo}>
-            <View style={styles.folderTitleRow}>
-              <Text style={styles.folderTitle} numberOfLines={1}>
-                {folder.name}
-              </Text>
-              <Text style={[styles.folderCount, { color: countColor }]}>
-                {totalCount}
-              </Text>
-            </View>
+          <View style={styles.cardTopActions}>
+            <Pressable
+              onPress={(e) => {
+                e.stopPropagation();
+                onQuickScanFolder(folder.id);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Scan into ${folder.name}`}
+              style={({ pressed }) => [
+                styles.quickScanCircle,
+                { backgroundColor: scanBtnBg },
+                pressed && styles.btnPressed,
+              ]}
+            >
+              <MaterialIcons name="qr-code-scanner" size={16} color={scanIconColor} />
+            </Pressable>
 
-            <View style={styles.folderMetaRow}>
-              {folder.anyCourier ? (
-                <View
-                  style={[
-                    styles.metaPill,
-                    isRefundList ? styles.metaPillRefundSoft : styles.metaPillEmeraldSoft,
-                  ]}
-                >
-                  <MaterialIcons
-                    name="bolt"
-                    size={12}
-                    color={isRefundList ? '#991B1B' : '#065F46'}
-                  />
-                  <Text
-                    style={[
-                      styles.metaPillText,
-                      { color: isRefundList ? '#991B1B' : '#065F46' },
-                    ]}
-                  >
-                    Any Courier
-                  </Text>
-                </View>
-              ) : dominantCourier && dominantBrand ? (
-                <View
-                  style={[
-                    styles.metaPill,
-                    { backgroundColor: dominantBrand.tintBg },
-                  ]}
-                >
-                  <Text
-                    style={[styles.metaPillText, { color: dominantBrand.tintText }]}
-                    numberOfLines={1}
-                  >
-                    {dominantCourier}
-                  </Text>
-                </View>
-              ) : null}
-
-              {subfolderCount > 0 ? (
-                <View style={[styles.metaPill, styles.metaPillNeutral]}>
-                  <Text style={[styles.metaPillText, styles.metaPillNeutralText]}>
-                    {subfolderCount} sub
-                  </Text>
-                </View>
-              ) : null}
-
-              {lastScanTime ? (
-                <Text style={styles.folderTime}>{lastScanTime}</Text>
-              ) : null}
-            </View>
+            <Pressable
+              onPress={(e) => {
+                e.stopPropagation();
+                onManageFolder(folder);
+              }}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={`Folder options for ${folder.name}`}
+              style={({ pressed }) => [styles.moreBtn, pressed && styles.btnPressed]}
+            >
+              <MaterialIcons name="more-vert" size={18} color="#CBD5E1" />
+            </Pressable>
           </View>
         </View>
 
-        <View style={styles.folderCardActions}>
-          <Pressable
-            onPress={(e) => {
-              e.stopPropagation();
-              onQuickScanFolder(folder.id);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={`Scan into ${folder.name}`}
-            style={({ pressed }) => [
-              styles.quickScanCircle,
-              { backgroundColor: scanBtnBg },
-              pressed && styles.btnPressed,
-            ]}
-          >
-            <MaterialIcons name="qr-code-scanner" size={18} color="#FFFFFF" />
-          </Pressable>
-
-          <Pressable
-            onPress={(e) => {
-              e.stopPropagation();
-              onManageFolder(folder);
-            }}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel={`Folder options for ${folder.name}`}
-            style={({ pressed }) => [styles.moreBtn, pressed && styles.btnPressed]}
-          >
-            <MaterialIcons name="more-vert" size={19} color="#475569" />
-          </Pressable>
-        </View>
-      </View>
-
-      {showRefundFooter ? (
-        <View style={styles.folderFooter}>
-          <Text style={styles.footerSummary} numberOfLines={1}>
-            {courierSummary.length > 0
-              ? formatCourierSummary(courierSummary)
-              : `${totalCount} item${totalCount === 1 ? '' : 's'}`}
+        {/* Middle: Name, Count, Mode / Courier Pills */}
+        <View style={styles.cardMiddle}>
+          <Text style={styles.folderTitle} numberOfLines={2}>
+            {folder.name}
           </Text>
-          <Pressable
-            onPress={(e) => {
-              e.stopPropagation();
-              onCopyFolder(folder);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={`Copy ${totalCount} codes from ${folder.name}`}
-            style={({ pressed }) => [styles.copyPill, pressed && styles.btnPressed]}
-          >
-            <MaterialIcons name="content-copy" size={13} color="#0F172A" />
-            <Text style={styles.copyPillText}>Copy {totalCount}</Text>
-          </Pressable>
+
+          <View style={styles.countRow}>
+            <Text style={[styles.folderBigCount, { color: countColor }]}>
+              {totalCount}
+            </Text>
+            <Text style={styles.countUnit}>
+              {totalCount === 1 ? 'item' : 'items'}
+            </Text>
+            {subfolderCount > 0 ? (
+              <View style={styles.subPill}>
+                <Text style={styles.subPillText}>{subfolderCount} sub</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.badgeRow}>
+            {folder.anyCourier ? (
+              <View
+                style={[
+                  styles.modeBadge,
+                  { backgroundColor: badgeBg, borderColor: badgeBorder },
+                ]}
+              >
+                <MaterialIcons name="bolt" size={11} color={badgeText} />
+                <Text style={[styles.modeBadgeText, { color: badgeText }]} numberOfLines={1}>
+                  Any Courier
+                </Text>
+              </View>
+            ) : dominantCourier ? (
+              <View
+                style={[
+                  styles.modeBadge,
+                  { backgroundColor: 'rgba(15, 23, 42, 0.55)', borderColor: '#475569' },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.courierTinyDot,
+                    { backgroundColor: COURIER_COLORS[dominantCourier].bg },
+                  ]}
+                />
+                <Text style={styles.modeBadgeNeutralText} numberOfLines={1}>
+                  {COURIER_SHORT_LABELS[dominantCourier]}
+                </Text>
+              </View>
+            ) : null}
+          </View>
         </View>
-      ) : null}
+
+        {/* Footer: Courier Breakdown + 12h Timestamp (NO Copy button) */}
+        <View style={styles.cardFooter}>
+          <Text style={styles.footerSummary} numberOfLines={1}>
+            {summaryText}
+          </Text>
+          <Text style={styles.footerTime} numberOfLines={1}>
+            {lastScanTime ?? '—'}
+          </Text>
+        </View>
+      </LinearGradient>
     </Pressable>
   );
 });
@@ -250,8 +242,6 @@ export function RootHomeView({
   activeBatchName,
   courierMix,
   isTodayMix,
-  selectedRootCourier,
-  onToggleRootCourier,
   rootSearch,
   searchMatchedParcels,
   onOpenParcel,
@@ -262,13 +252,16 @@ export function RootHomeView({
   onOpenFolder,
   onQuickScanFolder,
   onManageFolder,
-  onCopyFolder,
   onOpenUnfiled,
 }: RootHomeViewProps) {
-  const accentColor = isRefundList ? '#DC2626' : '#10B981';
+  // Calm Indigo for Refund mode (no red warning tint); Emerald for Scans mode
+  const accentColor = isRefundList ? '#4F46E5' : '#10B981';
+  const dotColor = isRefundList ? '#6366F1' : '#10B981';
+  const heroEyebrowColor = isRefundList ? '#E0E7FF' : '#10B981';
   const heroCtaText = isRefundList ? '#FFFFFF' : '#002113';
-  const showMatches = rootSearch.trim().length > 0 || selectedRootCourier !== null;
+  const isSearching = rootSearch.trim().length > 0;
   const displayedMatches = searchMatchedParcels.slice(0, 25);
+  const folderRows = chunkIntoPairs(folders);
 
   return (
     <ScrollView
@@ -282,14 +275,9 @@ export function RootHomeView({
           <View style={styles.heroStatCol}>
             <View style={styles.heroEyebrowRow}>
               {isRefundList ? (
-                <View style={[styles.dot, { backgroundColor: '#DC2626' }]} />
+                <View style={[styles.dot, { backgroundColor: dotColor }]} />
               ) : null}
-              <Text
-                style={[
-                  styles.heroEyebrow,
-                  { color: isRefundList ? '#FEF2F2' : '#10B981' },
-                ]}
-              >
+              <Text style={[styles.heroEyebrow, { color: heroEyebrowColor }]}>
                 {isRefundList ? `RETURNS · ${todayLabel}` : `TODAY · ${todayLabel}`}
               </Text>
             </View>
@@ -304,7 +292,7 @@ export function RootHomeView({
           </View>
 
           <View style={styles.heroLastPill}>
-            <View style={[styles.dot, { backgroundColor: accentColor }]} />
+            <View style={[styles.dot, { backgroundColor: dotColor }]} />
             <Text style={styles.heroLastText}>
               {lastScanTime ? `Last ${lastScanTime}` : 'Ready'}
             </Text>
@@ -339,56 +327,47 @@ export function RootHomeView({
         </View>
       </View>
 
-      {/* Today's Courier Mix Strip */}
-      <View style={styles.section}>
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.courierSectionTitle}>
+      {/* Outlined Courier Count Summary Container Box (No Expansion, Read-Only Summary) */}
+      <View style={styles.outlinedBox}>
+        <View style={styles.boxHeader}>
+          <Text style={styles.boxHeaderTitle}>
             {isRefundList
               ? 'Returns by Courier'
               : isTodayMix
               ? 'Today by Courier'
               : 'By Courier'}
           </Text>
-          <Text style={styles.courierSectionCount}>
+          <Text style={styles.boxHeaderCount}>
             {courierMix.length} {isRefundList ? 'couriers' : 'active'}
           </Text>
         </View>
 
         {courierMix.length > 0 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.courierStripContent}
-          >
+          <View style={styles.courierWrapGrid}>
             {courierMix.map(({ courier, count }) => {
               const brand = COURIER_COLORS[courier];
-              const isSelected = selectedRootCourier === courier;
               return (
-                <Pressable
+                <View
                   key={courier}
-                  onPress={() => onToggleRootCourier(courier)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: isSelected }}
-                  style={({ pressed }) => [
-                    styles.courierChip,
+                  style={[
+                    styles.courierSummaryPill,
                     {
                       backgroundColor: brand.tintBg,
-                      borderColor: isSelected ? brand.bg : '#E2E8F0',
-                      borderWidth: isSelected ? 1.5 : 1,
+                      borderColor: brand.tintBorder,
                     },
-                    pressed && styles.btnPressed,
                   ]}
                 >
+                  <View style={[styles.courierDot, { backgroundColor: brand.bg }]} />
                   <Text style={[styles.courierChipName, { color: brand.tintText }]}>
                     {courier}
                   </Text>
                   <Text style={[styles.courierChipCount, { color: brand.tintText }]}>
                     {count}
                   </Text>
-                </Pressable>
+                </View>
               );
             })}
-          </ScrollView>
+          </View>
         ) : (
           <Text style={styles.emptyMixHint}>
             {isRefundList
@@ -398,80 +377,83 @@ export function RootHomeView({
         )}
       </View>
 
-      {/* Search / Courier-Filtered Matching Records Card */}
-      {showMatches ? (
-        <View style={styles.matchesCard}>
-          <View style={styles.matchesHeader}>
-            <Text style={styles.matchesTitle}>
-              Matching records ({searchMatchedParcels.length})
+      {/* Search Matching Records Card (Shown ONLY when typing in top search bar) */}
+      {isSearching ? (
+        <View style={styles.outlinedBox}>
+          <View style={styles.boxHeader}>
+            <Text style={styles.boxHeaderTitle}>
+              Matching records
             </Text>
-            {selectedRootCourier ? (
-              <Pressable
-                onPress={() => onToggleRootCourier(selectedRootCourier)}
-                hitSlop={6}
-                style={styles.clearFilterPill}
-              >
-                <Text style={styles.clearFilterText}>{selectedRootCourier} ×</Text>
-              </Pressable>
-            ) : null}
+            <Text style={styles.boxHeaderCount}>{searchMatchedParcels.length}</Text>
           </View>
 
           {displayedMatches.length === 0 ? (
             <Text style={styles.matchesEmpty}>No matching parcels found.</Text>
           ) : (
-            displayedMatches.map((parcel, idx) => {
-              const brand = COURIER_COLORS[parcel.courier];
-              const isLast = idx === displayedMatches.length - 1;
-              return (
-                <Pressable
-                  key={parcel.id}
-                  onPress={() => onOpenParcel(parcel.id)}
-                  style={({ pressed }) => [
-                    styles.matchRow,
-                    !isLast && styles.matchRowBorder,
-                    pressed && styles.rowPressed,
-                  ]}
-                >
-                  <View style={styles.matchMain}>
-                    <Text style={styles.matchCode} numberOfLines={1} ellipsizeMode="middle">
-                      {parcel.trackingNumber}
-                    </Text>
-                    <View style={styles.matchMetaRow}>
-                      <View
-                        style={[
-                          styles.matchCourierBadge,
-                          { backgroundColor: brand.tintBg },
-                        ]}
-                      >
-                        <Text
-                          style={[styles.matchCourierText, { color: brand.tintText }]}
-                          numberOfLines={1}
+            <View>
+              {displayedMatches.map((parcel, idx) => {
+                const brand = COURIER_COLORS[parcel.courier];
+                const isLast = idx === displayedMatches.length - 1;
+                return (
+                  <Pressable
+                    key={parcel.id}
+                    onPress={() => onOpenParcel(parcel.id)}
+                    style={({ pressed }) => [
+                      styles.matchRow,
+                      !isLast && styles.matchRowBorder,
+                      pressed && styles.rowPressed,
+                    ]}
+                  >
+                    <View style={styles.matchMain}>
+                      <Text style={styles.matchCode} numberOfLines={1} ellipsizeMode="middle">
+                        {parcel.trackingNumber}
+                      </Text>
+                      <View style={styles.matchMetaRow}>
+                        <View
+                          style={[
+                            styles.matchCourierBadge,
+                            { backgroundColor: brand.tintBg },
+                          ]}
                         >
-                          {COURIER_SHORT_LABELS[parcel.courier]}
+                          <Text
+                            style={[styles.matchCourierText, { color: brand.tintText }]}
+                            numberOfLines={1}
+                          >
+                            {COURIER_SHORT_LABELS[parcel.courier]}
+                          </Text>
+                        </View>
+                        <Text style={styles.matchFolder} numberOfLines={1}>
+                          {parcel.folderName || 'Unfiled'}
                         </Text>
                       </View>
-                      <Text style={styles.matchFolder} numberOfLines={1}>
-                        {parcel.folderName || 'Unfiled'}
-                      </Text>
                     </View>
-                  </View>
 
-                  <Text style={styles.matchTime}>
-                    {formatTimeHms(parcel.scannedAt).slice(0, 5)}
-                  </Text>
-                </Pressable>
-              );
-            })
+                    <Text style={styles.matchTime}>
+                      {formatTime12h(parcel.scannedAt)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           )}
         </View>
       ) : null}
 
-      {/* Folders / Return Folders Section */}
-      <View style={styles.foldersSection}>
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.foldersSectionTitle}>
-            {isRefundList ? 'Return Folders' : 'Folders'}
-          </Text>
+      {/* Universal Outlined Folders Container Box (Same design for Scans & Refund) */}
+      <View style={styles.foldersContainerBox}>
+        <View style={styles.boxHeader}>
+          <View style={styles.foldersHeaderLeft}>
+            <MaterialIcons
+              name={isRefundList ? 'assignment-return' : 'folder'}
+              size={18}
+              color={isRefundList ? '#4338CA' : '#006C49'}
+            />
+            <Text style={styles.foldersSectionTitle}>
+              {isRefundList ? 'Return Folders' : 'Folders'}
+            </Text>
+            <Text style={styles.foldersTotalBadge}>{folders.length}</Text>
+          </View>
+
           <Pressable
             onPress={onCreateFolder}
             accessibilityRole="button"
@@ -485,12 +467,12 @@ export function RootHomeView({
             <MaterialIcons
               name="create-new-folder"
               size={15}
-              color={isRefundList ? '#991B1B' : '#065F46'}
+              color={isRefundList ? '#3730A3' : '#065F46'}
             />
             <Text
               style={[
                 styles.newFolderText,
-                { color: isRefundList ? '#991B1B' : '#065F46' },
+                { color: isRefundList ? '#3730A3' : '#065F46' },
               ]}
             >
               New Folder
@@ -498,45 +480,56 @@ export function RootHomeView({
           </Pressable>
         </View>
 
-        <View style={styles.folderList}>
-          {folders.length === 0 && unfiledCount === 0 ? (
+        <View style={styles.folderGridWrap}>
+          {folders.length === 0 ? (
             <View style={styles.emptyFoldersCard}>
               <View
                 style={[
                   styles.emptyIconBox,
-                  { backgroundColor: isRefundList ? '#FEF2F2' : '#ECFDF5' },
+                  { backgroundColor: isRefundList ? '#EEF2FF' : '#ECFDF5' },
                 ]}
               >
                 <MaterialIcons
                   name="create-new-folder"
                   size={28}
-                  color={isRefundList ? '#DC2626' : '#006C49'}
+                  color={isRefundList ? '#4338CA' : '#006C49'}
                 />
               </View>
               <Text style={styles.emptyTitle}>
-                {showMatches ? 'No matching folders' : 'No folders yet'}
+                {isSearching ? 'No matching folders' : 'No folders yet'}
               </Text>
               <Text style={styles.emptySubtitle}>
-                {showMatches
-                  ? 'Try a different search or clear the active courier filter.'
-                  : 'Tap New Folder to organize scans into batches. Open any folder to view its records table.'}
+                {isSearching
+                  ? 'Try a different search keyword.'
+                  : 'Tap New Folder to create a batch folder. Open any folder to view its records table.'}
               </Text>
             </View>
           ) : (
-            folders.map((item) => (
-              <RootFolderCard
-                key={item.folder.id}
-                item={item}
-                isRefundList={isRefundList}
-                onOpenFolder={onOpenFolder}
-                onQuickScanFolder={onQuickScanFolder}
-                onManageFolder={onManageFolder}
-                onCopyFolder={onCopyFolder}
-              />
+            folderRows.map(([leftItem, rightItem]) => (
+              <View key={leftItem.folder.id} style={styles.gridRow}>
+                <RootFolderCard
+                  item={leftItem}
+                  isRefundList={isRefundList}
+                  onOpenFolder={onOpenFolder}
+                  onQuickScanFolder={onQuickScanFolder}
+                  onManageFolder={onManageFolder}
+                />
+                {rightItem ? (
+                  <RootFolderCard
+                    item={rightItem}
+                    isRefundList={isRefundList}
+                    onOpenFolder={onOpenFolder}
+                    onQuickScanFolder={onQuickScanFolder}
+                    onManageFolder={onManageFolder}
+                  />
+                ) : (
+                  <View style={styles.gridSpacer} />
+                )}
+              </View>
             ))
           )}
 
-          {/* Unfiled Shortcut Row */}
+          {/* Unfiled Shortcut Row inside universal container */}
           <Pressable
             onPress={onOpenUnfiled}
             accessibilityRole="button"
@@ -566,10 +559,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   content: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 108,
-    gap: 16,
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 112,
+    gap: 14,
   },
   heroCard: {
     backgroundColor: '#0B0F14',
@@ -583,7 +576,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 10,
   },
   heroStatCol: {
     flex: 1,
@@ -635,9 +628,9 @@ const styles = StyleSheet.create({
   },
   heroLastText: {
     fontFamily: 'JetBrainsMono_500Medium',
-    fontSize: 12,
-    lineHeight: 16,
-    color: '#94A3B8',
+    fontSize: 11.5,
+    lineHeight: 15,
+    color: '#CBD5E1',
     fontVariant: ['tabular-nums'],
   },
   dot: {
@@ -684,42 +677,63 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
   },
-  section: {
-    gap: 8,
+  // Universal Outlined Containers
+  outlinedBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    padding: 12,
+    gap: 10,
   },
-  foldersSection: {
+  foldersContainerBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    padding: 12,
     gap: 12,
   },
-  sectionHeaderRow: {
+  boxHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
   },
-  courierSectionTitle: {
-    fontFamily: 'Inter_600SemiBold',
+  boxHeaderTitle: {
+    fontFamily: 'Inter_700Bold',
     fontSize: 13,
     lineHeight: 18,
-    color: '#475569',
+    color: '#0F172A',
   },
-  courierSectionCount: {
-    fontFamily: 'JetBrainsMono_500Medium',
+  boxHeaderCount: {
+    fontFamily: 'JetBrainsMono_600SemiBold',
     fontSize: 12,
     lineHeight: 16,
     color: '#475569',
     fontVariant: ['tabular-nums'],
   },
-  courierStripContent: {
+  courierWrapGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
-    paddingBottom: 2,
   },
-  courierChip: {
+  courierSummaryPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+    gap: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  courierDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
   },
   courierChipName: {
     fontFamily: 'Inter_600SemiBold',
@@ -727,7 +741,7 @@ const styles = StyleSheet.create({
     lineHeight: 14,
   },
   courierChipCount: {
-    fontFamily: 'JetBrainsMono_500Medium',
+    fontFamily: 'JetBrainsMono_600SemiBold',
     fontSize: 12,
     lineHeight: 14,
     fontVariant: ['tabular-nums'],
@@ -738,46 +752,11 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     color: '#64748B',
   },
-  matchesCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-  },
-  matchesHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-    gap: 8,
-  },
-  matchesTitle: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 13,
-    color: '#0F172A',
-  },
-  clearFilterPill: {
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-  },
-  clearFilterText: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 11,
-    color: '#475569',
-  },
   matchesEmpty: {
     fontFamily: 'Inter_400Regular',
     fontSize: 12.5,
     color: '#64748B',
-    paddingVertical: 12,
+    paddingVertical: 10,
     textAlign: 'center',
   },
   matchRow: {
@@ -824,15 +803,33 @@ const styles = StyleSheet.create({
   matchTime: {
     fontFamily: 'JetBrainsMono_500Medium',
     fontSize: 11.5,
-    color: '#64748B',
+    color: '#475569',
     fontVariant: ['tabular-nums'],
   },
+  foldersHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
   foldersSectionTitle: {
-    fontFamily: 'Inter_600SemiBold',
+    fontFamily: 'Inter_700Bold',
     fontSize: 15,
     lineHeight: 20,
     letterSpacing: -0.1,
     color: '#0F172A',
+  },
+  foldersTotalBadge: {
+    fontFamily: 'JetBrainsMono_600SemiBold',
+    fontSize: 11.5,
+    color: '#475569',
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+    fontVariant: ['tabular-nums'],
   },
   newFolderBtn: {
     flexDirection: 'row',
@@ -840,177 +837,176 @@ const styles = StyleSheet.create({
     gap: 5,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 5,
   },
   newFolderBtnScans: {
     backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
   },
   newFolderBtnRefund: {
-    backgroundColor: '#FEF2F2',
+    backgroundColor: '#EEF2FF',
+    borderColor: '#C7D2FE',
   },
   newFolderText: {
     fontFamily: 'Inter_600SemiBold',
     fontSize: 12,
     lineHeight: 14,
   },
-  folderList: {
-    gap: 12,
+  folderGridWrap: {
+    gap: 10,
   },
-  folderCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 16,
-    gap: 12,
-  },
-  folderCardTopRow: {
+  gridRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    gap: 10,
+  },
+  gridCardPressable: {
+    flex: 1,
+  },
+  gridSpacer: {
+    flex: 1,
+  },
+  folderGradientCard: {
+    flex: 1,
+    minHeight: 158,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    padding: 12,
     justifyContent: 'space-between',
     gap: 10,
   },
-  folderCardLeft: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-  },
-  folderIconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  folderInfo: {
-    flex: 1,
-    minWidth: 0,
-    gap: 5,
-  },
-  folderTitleRow: {
+  cardTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-  },
-  folderTitle: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 15,
-    lineHeight: 20,
-    letterSpacing: -0.1,
-    color: '#0F172A',
-    flexShrink: 1,
-  },
-  folderCount: {
-    fontFamily: 'JetBrainsMono_500Medium',
-    fontSize: 12,
-    lineHeight: 16,
-    fontVariant: ['tabular-nums'],
-  },
-  folderMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
+    justifyContent: 'space-between',
     gap: 6,
   },
-  metaPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  metaPillEmeraldSoft: {
-    backgroundColor: '#ECFDF5',
-  },
-  metaPillRefundSoft: {
-    backgroundColor: '#FEF2F2',
-  },
-  metaPillNeutral: {
-    backgroundColor: '#F1F5F9',
-  },
-  metaPillText: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 11.5,
-    lineHeight: 14,
-  },
-  metaPillNeutralText: {
-    color: '#475569',
-  },
-  folderTime: {
-    fontFamily: 'JetBrainsMono_500Medium',
-    fontSize: 12,
-    lineHeight: 16,
-    color: '#475569',
-    fontVariant: ['tabular-nums'],
-  },
-  folderCardActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    flexShrink: 0,
-  },
-  quickScanCircle: {
+  folderIconBox: {
     width: 36,
     height: 36,
-    borderRadius: 18,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardTopActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  quickScanCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
   moreBtn: {
-    width: 30,
-    height: 36,
-    borderRadius: 15,
+    width: 24,
+    height: 32,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  folderFooter: {
+  cardMiddle: {
+    gap: 5,
+  },
+  folderTitle: {
+    fontFamily: 'Inter_700Bold',
+    fontSize: 14,
+    lineHeight: 19,
+    color: '#F8FAFC',
+  },
+  countRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    flexWrap: 'wrap',
+    gap: 5,
+  },
+  folderBigCount: {
+    fontFamily: 'JetBrainsMono_600SemiBold',
+    fontSize: 22,
+    lineHeight: 26,
+    fontVariant: ['tabular-nums'],
+  },
+  countUnit: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 11,
+    color: '#CBD5E1',
+  },
+  subPill: {
+    backgroundColor: 'rgba(148, 163, 184, 0.22)',
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    marginLeft: 'auto',
+  },
+  subPillText: {
+    fontFamily: 'JetBrainsMono_500Medium',
+    fontSize: 10,
+    color: '#E2E8F0',
+    fontVariant: ['tabular-nums'],
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+    minHeight: 20,
+  },
+  modeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  modeBadgeText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 10.5,
+    lineHeight: 13,
+  },
+  modeBadgeNeutralText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 10.5,
+    lineHeight: 13,
+    color: '#E2E8F0',
+  },
+  courierTinyDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  cardFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
-    paddingTop: 10,
+    gap: 6,
+    paddingTop: 8,
     borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    borderTopColor: 'rgba(148, 163, 184, 0.24)',
   },
   footerSummary: {
     flex: 1,
     minWidth: 0,
-    fontFamily: 'Inter_400Regular',
-    fontSize: 12,
-    lineHeight: 16,
-    color: '#475569',
+    fontFamily: 'JetBrainsMono_500Medium',
+    fontSize: 10,
+    color: '#CBD5E1',
+    fontVariant: ['tabular-nums'],
   },
-  copyPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-  },
-  copyPillText: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 12,
-    lineHeight: 14,
-    color: '#0F172A',
+  footerTime: {
+    fontFamily: 'JetBrainsMono_500Medium',
+    fontSize: 10,
+    color: '#E2E8F0',
     fontVariant: ['tabular-nums'],
   },
   unfiledRow: {
     backgroundColor: '#F1F5F9',
-    borderRadius: 16,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingHorizontal: 16,
-    paddingVertical: 13,
+    borderColor: '#CBD5E1',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1019,7 +1015,7 @@ const styles = StyleSheet.create({
   unfiledLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   unfiledLabel: {
     fontFamily: 'Inter_600SemiBold',
@@ -1030,29 +1026,29 @@ const styles = StyleSheet.create({
   unfiledRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   unfiledCount: {
-    fontFamily: 'JetBrainsMono_500Medium',
-    fontSize: 12,
+    fontFamily: 'JetBrainsMono_600SemiBold',
+    fontSize: 12.5,
     lineHeight: 16,
-    color: '#475569',
+    color: '#334155',
     fontVariant: ['tabular-nums'],
   },
   emptyFoldersCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    paddingHorizontal: 24,
-    paddingVertical: 32,
+    paddingHorizontal: 20,
+    paddingVertical: 28,
     alignItems: 'center',
     gap: 8,
   },
   emptyIconBox: {
-    width: 56,
-    height: 56,
-    borderRadius: 16,
+    width: 52,
+    height: 52,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1070,12 +1066,12 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   cardPressed: {
-    opacity: 0.92,
+    opacity: 0.9,
   },
   rowPressed: {
     backgroundColor: '#F8FAFC',
   },
   btnPressed: {
-    opacity: 0.82,
+    opacity: 0.8,
   },
 });

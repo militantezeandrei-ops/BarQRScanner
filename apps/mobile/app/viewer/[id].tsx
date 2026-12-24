@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { formatBytes, formatDateTime } from '@scantrack/shared';
+import { formatBytes, formatDateTime12h } from '@scantrack/shared';
 import { useScannerStore } from '../../src/store/useScannerStore';
 import { saveImageToDeviceGallery, shareParcelImage } from '../../src/lib/imageStorage';
 
@@ -89,8 +89,8 @@ export default function FullScreenParcelImageViewerScreen() {
           <Text className="font-mono text-sm text-dark-on-surface" numberOfLines={1}>
             {parcel.trackingNumber}
           </Text>
-          <Text className="font-sans text-xs text-dark-on-surface-variant">
-            {parcel.courier} · {formatDateTime(parcel.scannedAt)}
+          <Text className="font-mono text-xs text-dark-on-surface-variant">
+            {parcel.courier} · {formatDateTime12h(parcel.scannedAt)}
           </Text>
         </View>
 

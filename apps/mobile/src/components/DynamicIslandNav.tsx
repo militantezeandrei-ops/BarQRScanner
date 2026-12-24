@@ -75,7 +75,7 @@ const NavPillButton = React.memo(function NavPillButton({
       : '#002113'
     : isScan
     ? isRefundMode
-      ? '#DC2626'
+      ? '#6366F1'
       : '#10B981'
     : '#F8FAFC';
 
@@ -279,7 +279,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#10B981',
   },
   activePillRed: {
-    backgroundColor: '#DC2626',
+    backgroundColor: '#4F46E5',
   },
   inactivePill: {
     backgroundColor: '#121821',
@@ -291,7 +291,7 @@ const styles = StyleSheet.create({
   },
   inactiveRefundRing: {
     backgroundColor: '#1A222E',
-    borderColor: '#DC2626',
+    borderColor: '#6366F1',
     borderWidth: 2,
   },
   iconWrap: {
@@ -310,7 +310,7 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#DC2626',
+    backgroundColor: '#6366F1',
     borderWidth: 1,
     borderColor: '#0B0F14',
   },

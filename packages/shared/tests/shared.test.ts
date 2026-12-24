@@ -15,6 +15,8 @@ import {
   formatDateFolder,
   formatDateHeading,
   formatDateTime,
+  formatDateTime12h,
+  formatTime12h,
   formatTimeHms,
   generateParcelsCsv,
   getChildFolders,
@@ -461,6 +463,17 @@ describe('path and formatting helpers', () => {
     assert.equal(formatBytes(2048), '2 KB');
     assert.equal(formatBytes(1024 * 1024 * 1.5), '1.5 MB');
   });
+
+  it('formats 12-hour AM/PM timestamps without seconds', () => {
+    assert.equal(formatTime12h(new Date(2026, 11, 24, 0, 5, 42).toISOString()), '12:05 AM');
+    assert.equal(formatTime12h(new Date(2026, 11, 24, 9, 7, 15).toISOString()), '9:07 AM');
+    assert.equal(formatTime12h(new Date(2026, 11, 24, 12, 30, 59).toISOString()), '12:30 PM');
+    assert.equal(formatTime12h(new Date(2026, 11, 24, 22, 14, 3).toISOString()), '10:14 PM');
+    assert.equal(
+      formatDateTime12h(new Date(2026, 11, 24, 22, 14, 3).toISOString()),
+      '2026-12-24 10:14 PM'
+    );
+  });
 });
 
 describe('date grouping helper', () => {
@@ -576,7 +589,7 @@ describe('CSV export helpers', () => {
         sku: 'SKU-BAG-01',
         barcode_format: 'QR_CODE',
         scan_date: formatDateFolder('2026-12-18T10:20:00.000Z'),
-        scan_time: formatTimeHms('2026-12-18T10:20:00.000Z'),
+        scan_time: formatTime12h('2026-12-18T10:20:00.000Z'),
         status: 'duplicate',
       },
       {
@@ -587,7 +600,7 @@ describe('CSV export helpers', () => {
         sku: '',
         barcode_format: 'CODE-128',
         scan_date: formatDateFolder('2026-12-18T10:15:00.000Z'),
-        scan_time: formatTimeHms('2026-12-18T10:15:00.000Z'),
+        scan_time: formatTime12h('2026-12-18T10:15:00.000Z'),
         status: 'verified',
       },
     ]);
@@ -597,9 +610,9 @@ describe('CSV export helpers', () => {
     const csv = generateParcelsCsv(sampleParcels);
     const lines = csv.split('\r\n');
     const date1 = formatDateFolder('2026-12-18T10:15:00.000Z');
-    const time1 = formatTimeHms('2026-12-18T10:15:00.000Z');
+    const time1 = formatTime12h('2026-12-18T10:15:00.000Z');
     const date2 = formatDateFolder('2026-12-18T10:20:00.000Z');
-    const time2 = formatTimeHms('2026-12-18T10:20:00.000Z');
+    const time2 = formatTime12h('2026-12-18T10:20:00.000Z');
 
     assert.equal(lines.length, 3);
     assert.equal(lines[0], CSV_COLUMNS.join(','));

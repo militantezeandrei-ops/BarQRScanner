@@ -35,7 +35,7 @@ import {
   FolderRecord,
   formatDateFolder,
   formatDateHeading,
-  formatTimeHms,
+  formatTime12h,
   getChildFolders,
   getDescendantFolderIds,
   getFolderBreadcrumb,
@@ -123,7 +123,7 @@ const FolderListRow = React.memo(function FolderListRow({
   onOpen: (folderId: string) => void;
   onManage: (folder: FolderRecord) => void;
 }) {
-  const accentColor = isRefundList ? '#DC2626' : '#047857';
+  const accentColor = isRefundList ? '#4338CA' : '#006C49';
   const summaryParts: string[] = [];
   if (subfolderCount > 0) {
     summaryParts.push(`${subfolderCount} folder${subfolderCount === 1 ? '' : 's'}`);
@@ -194,7 +194,7 @@ const DateSectionHeader = React.memo(function DateSectionHeader({
         <MaterialIcons
           name={expanded ? 'expand-more' : 'chevron-right'}
           size={18}
-          color={isRefundList ? '#991B1B' : '#334155'}
+          color={isRefundList ? '#312E81' : '#334155'}
         />
         <Text
           allowFontScaling={false}
@@ -389,7 +389,7 @@ export default function FileExplorerScreen() {
   const deferredSearch = useDeferredValue(search);
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedCourier, setSelectedCourier] = useState<CourierCode | 'ALL'>('ALL');
-  const [rootCourierFilter, setRootCourierFilter] = useState<CourierCode | null>(null);
+  const [copyMenuTarget, setCopyMenuTarget] = useState<'folder' | 'selected' | null>(null);
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
 
   // Folder modals
@@ -458,7 +458,7 @@ export default function FileExplorerScreen() {
   // Reset transient states when switching listType or folder
   useEffect(() => {
     setSelectedCourier('ALL');
-    setRootCourierFilter(null);
+    setCopyMenuTarget(null);
     setSearch('');
     setSearchOpen(false);
     exitSelectionMode();
@@ -527,7 +527,7 @@ export default function FileExplorerScreen() {
     const todayKey = formatDateFolder(new Date().toISOString());
     const todayLabel = formatTodayLabel(todayKey);
     const q = deferredSearch.trim().toLowerCase();
-    const hasFilter = q.length > 0 || rootCourierFilter !== null;
+    const hasSearch = q.length > 0;
 
     let totalListCount = 0;
     let todayCount = 0;
@@ -567,15 +567,13 @@ export default function FileExplorerScreen() {
         cmap.set(p.courier, (cmap.get(p.courier) ?? 0) + 1);
       }
 
-      if (!isInsideDirectory && hasFilter) {
-        const matchesCourier = !rootCourierFilter || p.courier === rootCourierFilter;
+      if (!isInsideDirectory && hasSearch) {
         const matchesQuery =
-          !q ||
           meta.trackingLower.includes(q) ||
           meta.skuLower.includes(q) ||
           meta.courierLower.includes(q) ||
           meta.folderLower.includes(q);
-        if (matchesCourier && matchesQuery) {
+        if (matchesQuery) {
           searchMatchedParcels.push(p);
           if (p.folderId) matchedFolderScopeIds.add(p.folderId);
         }
@@ -589,7 +587,12 @@ export default function FileExplorerScreen() {
       .sort((a, b) => b.count - a.count);
 
     const rootCandidates = isInsideDirectory ? [] : childFolders;
-    const allRootSummaries: Array<RootFolderSummary & { latestIso: string | null; scopeIds: Set<string>; courierMap: Map<CourierCode, number> }> = [];
+    const allRootSummaries: Array<
+      RootFolderSummary & {
+        latestIso: string | null;
+        scopeIds: Set<string>;
+      }
+    > = [];
 
     for (const folder of rootCandidates) {
       const descendants = getDescendantFolderIds(listFolders, folder.id);
@@ -618,12 +621,11 @@ export default function FileExplorerScreen() {
         folder,
         totalCount: treeStats.totalCounts[folder.id] ?? 0,
         subfolderCount: descendants.size,
-        lastScanTime: latestIso ? formatTimeHms(latestIso).slice(0, 5) : null,
+        lastScanTime: latestIso ? formatTime12h(latestIso) : null,
         dominantCourier: courierSummary[0]?.courier ?? null,
         courierSummary,
         latestIso,
         scopeIds,
-        courierMap,
       });
     }
 
@@ -639,11 +641,7 @@ export default function FileExplorerScreen() {
 
     const visibleFolders: RootFolderSummary[] = allRootSummaries
       .filter((entry) => {
-        if (!hasFilter) return true;
-        if (rootCourierFilter && (entry.courierMap.get(rootCourierFilter) ?? 0) === 0) {
-          return false;
-        }
-        if (!q) return true;
+        if (!hasSearch) return true;
         if (entry.folder.name.toLowerCase().includes(q)) return true;
         for (const fid of entry.scopeIds) {
           if (matchedFolderScopeIds.has(fid)) return true;
@@ -663,7 +661,7 @@ export default function FileExplorerScreen() {
       todayLabel,
       todayCount,
       totalListCount,
-      lastScanTime: listLatestIso ? formatTimeHms(listLatestIso).slice(0, 5) : null,
+      lastScanTime: listLatestIso ? formatTime12h(listLatestIso) : null,
       activeBatchFolder,
       activeBatchName,
       courierMix,
@@ -675,17 +673,12 @@ export default function FileExplorerScreen() {
     parcels,
     activeListType,
     deferredSearch,
-    rootCourierFilter,
     isInsideDirectory,
     childFolders,
     listFolders,
     treeStats,
     selectedScannerCourier,
   ]);
-
-  const handleToggleRootCourier = useCallback((courier: CourierCode) => {
-    setRootCourierFilter((prev) => (prev === courier ? null : courier));
-  }, []);
 
   const handleOpenParcel = useCallback(
     (id: string) => {
@@ -710,26 +703,6 @@ export default function FileExplorerScreen() {
     }
     router.push('/(tabs)/scanner');
   }, [rootSummary.activeBatchFolder, activeListType, setActiveFolder, router]);
-
-  const handleCopySpecificFolder = useCallback(
-    async (folder: FolderRecord) => {
-      const descendants = getDescendantFolderIds(listFolders, folder.id);
-      const scopeIds = new Set<string>([folder.id, ...descendants]);
-      const codes = parcels
-        .filter((p) => (p.listType ?? 'normal') === activeListType && p.folderId != null && scopeIds.has(p.folderId))
-        .map((p) => p.trackingNumber);
-      if (codes.length === 0) return;
-      await Clipboard.setStringAsync(codes.join('\n'));
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      useNotificationStore.getState().notify({
-        type: 'info',
-        title: `Copied ${codes.length} code${codes.length === 1 ? '' : 's'}`,
-        subtitle: folder.name,
-        badge: 'COPY',
-      });
-    },
-    [listFolders, parcels, activeListType]
-  );
 
   // Build table rows ONLY when inside a folder or viewing Unfiled
   const { courierCounts, filteredParcels, flatItems, itemLayouts } = useMemo(() => {
@@ -1025,28 +998,61 @@ export default function FileExplorerScreen() {
     });
   }, []);
 
-  const handleCopyFolderAll = useCallback(async () => {
+  const handleCopyFolderAll = useCallback(() => {
     if (filteredParcels.length === 0) return;
-    await Clipboard.setStringAsync(filteredParcels.map((p) => p.trackingNumber).join('\n'));
-    useNotificationStore.getState().notify({
-      type: 'info',
-      title: `Copied ${filteredParcels.length} code${filteredParcels.length === 1 ? '' : 's'}`,
-      subtitle: activeFolder?.name ?? 'Unfiled',
-      badge: 'COPY',
-    });
-  }, [filteredParcels, activeFolder]);
+    setCopyMenuTarget('folder');
+  }, [filteredParcels]);
 
-  const handleCopySelected = useCallback(async () => {
-    const chosen = filteredParcels.filter((p) => selectedIds.has(p.id));
-    if (chosen.length === 0) return;
-    await Clipboard.setStringAsync(chosen.map((p) => p.trackingNumber).join('\n'));
-    useNotificationStore.getState().notify({
-      type: 'info',
-      title: `Copied ${chosen.length} selected`,
-      subtitle: 'Tracking codes copied',
-      badge: 'COPY',
-    });
-  }, [filteredParcels, selectedIds]);
+  const handleCopySelected = useCallback(() => {
+    if (selectedIds.size === 0) return;
+    setCopyMenuTarget('selected');
+  }, [selectedIds]);
+
+  const executeBatchCopy = useCallback(
+    async (mode: 'tracking' | 'sku' | 'tsv') => {
+      const target = copyMenuTarget;
+      setCopyMenuTarget(null);
+      if (!target) return;
+      const items =
+        target === 'selected'
+          ? filteredParcels.filter((p) => selectedIds.has(p.id))
+          : filteredParcels;
+      if (items.length === 0) return;
+
+      let text = '';
+      let title = '';
+      let subtitle = target === 'selected' ? `${items.length} selected` : activeFolder?.name ?? 'Unfiled';
+
+      if (mode === 'tracking') {
+        text = items.map((p) => p.trackingNumber).join('\n');
+        title = `Copied ${items.length} tracking code${items.length === 1 ? '' : 's'}`;
+      } else if (mode === 'sku') {
+        const skus = items
+          .map((p) => (p.sku ?? '').trim())
+          .filter((s) => s.length > 0);
+        if (skus.length === 0) return;
+        text = skus.join('\n');
+        title = `Copied ${skus.length} SKU${skus.length === 1 ? '' : 's'}`;
+        subtitle = 'Blank SKUs skipped';
+      } else {
+        text = items
+          .map((p) => `${p.trackingNumber}\t${(p.sku ?? '').trim()}`)
+          .join('\n');
+        title = `Copied ${items.length} row${items.length === 1 ? '' : 's'} (TSV)`;
+        subtitle = 'Tracking + SKU ready for Sheets';
+      }
+
+      await Clipboard.setStringAsync(text);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title,
+        subtitle,
+        badge: mode === 'sku' ? 'SKU' : 'COPY',
+      });
+    },
+    [copyMenuTarget, filteredParcels, selectedIds, activeFolder]
+  );
 
   const handleDeleteSelected = useCallback(() => {
     const ids = Array.from(selectedIds);
@@ -1136,8 +1142,9 @@ export default function FileExplorerScreen() {
   }, [movingFolder, folders]);
 
   const showPendingDot = isSupabaseConfigured && pendingCount > 0;
-  const accentColor = isRefundList ? '#DC2626' : '#10B981';
+  const accentColor = isRefundList ? '#4F46E5' : '#10B981';
   const accentText = isRefundList ? '#FFFFFF' : '#002113';
+  const activeCrumbFill = isRefundList ? '#4338CA' : '#006C49';
   const rootHeaderSubtitle = isRefundList
     ? 'ZDM · Return Mode'
     : !isSupabaseConfigured
@@ -1150,10 +1157,21 @@ export default function FileExplorerScreen() {
     listHeaderHeightRef.current = 0;
   }
 
+  const copyMenuItems =
+    copyMenuTarget === 'selected'
+      ? filteredParcels.filter((p) => selectedIds.has(p.id))
+      : copyMenuTarget === 'folder'
+      ? filteredParcels
+      : [];
+  const copyMenuSkuCount = copyMenuItems.reduce(
+    (acc, p) => (p.sku && p.sku.trim().length > 0 ? acc + 1 : acc),
+    0
+  );
+
   return (
     <SafeAreaView
       edges={['top']}
-      style={{ flex: 1, backgroundColor: isRefundList ? '#FEF2F2' : '#F8FAFC' }}
+      style={{ flex: 1, backgroundColor: isRefundList ? '#EEF2FF' : '#F8FAFC' }}
     >
       <StatusBar style="dark" />
 
@@ -1186,7 +1204,7 @@ export default function FileExplorerScreen() {
                   numberOfLines={1}
                   style={[
                     styles.rootHeaderTitle,
-                    { color: isRefundList ? '#991B1B' : '#0F172A' },
+                    { color: isRefundList ? '#312E81' : '#0F172A' },
                   ]}
                 >
                   {isRefundList ? 'Refund/Cancel' : 'Scans'}
@@ -1195,7 +1213,7 @@ export default function FileExplorerScreen() {
                   numberOfLines={1}
                   style={[
                     styles.rootHeaderSubtitle,
-                    { color: isRefundList ? '#991B1B' : '#475569' },
+                    { color: isRefundList ? '#4338CA' : '#475569' },
                   ]}
                 >
                   {rootHeaderSubtitle}
@@ -1272,7 +1290,7 @@ export default function FileExplorerScreen() {
       ) : (
         <View
           style={{
-            backgroundColor: isRefundList ? '#FEF2F2' : '#FFFFFF',
+            backgroundColor: isRefundList ? '#EEF2FF' : '#FFFFFF',
           }}
           className="border-b border-light-outline-variant px-3 pt-2 pb-2 gap-2"
         >
@@ -1281,13 +1299,12 @@ export default function FileExplorerScreen() {
               <MaterialIcons
                 name="folder-open"
                 size={20}
-                color={isRefundList ? '#DC2626' : '#006C49'}
+                color={isRefundList ? '#4338CA' : '#006C49'}
               />
               <Text
                 numberOfLines={1}
-                className={`font-bold text-base ${
-                  isRefundList ? 'text-light-error' : 'text-light-on-surface'
-                }`}
+                style={{ color: isRefundList ? '#312E81' : '#0F172A' }}
+                className="font-bold text-base"
               >
                 {isRefundList ? 'Refund/Cancel' : 'Scans'}
               </Text>
@@ -1296,7 +1313,7 @@ export default function FileExplorerScreen() {
             <View className="flex-row items-center gap-1.5 shrink-0">
               {filteredParcels.length > 0 ? (
                 <Pressable
-                  onPress={() => void handleCopyFolderAll()}
+                  onPress={handleCopyFolderAll}
                   className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-full bg-light-secondary active:opacity-85"
                 >
                   <MaterialIcons name="content-copy" size={13} color="#FFFFFF" />
@@ -1344,7 +1361,7 @@ export default function FileExplorerScreen() {
             </View>
           </View>
 
-          {/* Sticky Windows Explorer–Style File Path Bar */}
+          {/* Sticky Windows Explorer–Style File Path Bar (Distinct Filled Active Segment) */}
           <View style={styles.pathBarRow}>
           <ScrollView
             horizontal
@@ -1352,17 +1369,29 @@ export default function FileExplorerScreen() {
             style={styles.pathBarBox}
             contentContainerStyle={styles.pathBarContent}
           >
-            <MaterialIcons name="folder" size={16} color="#F5C542" />
+            <MaterialIcons
+              name="folder"
+              size={16}
+              color={isRefundList ? '#6366F1' : '#006C49'}
+            />
             <MaterialIcons name="chevron-right" size={14} color="#94A3B8" />
             <Pressable
               onPress={() => handleNavigateFolder(null)}
               hitSlop={4}
-              style={styles.pathSegmentBtn}
+              style={[
+                styles.pathSegmentBtn,
+                !isInsideDirectory && {
+                  backgroundColor: activeCrumbFill,
+                  borderRadius: 999,
+                  paddingHorizontal: 9,
+                  paddingVertical: 3,
+                },
+              ]}
             >
               <Text
                 style={[
                   styles.pathSegmentText,
-                  !isInsideDirectory && styles.pathSegmentCurrent,
+                  !isInsideDirectory && styles.pathSegmentActiveText,
                 ]}
               >
                 {isRefundList ? 'Refund/Cancel' : 'Scans'}
@@ -1372,9 +1401,16 @@ export default function FileExplorerScreen() {
             {viewingUnfiled ? (
               <>
                 <MaterialIcons name="chevron-right" size={14} color="#94A3B8" />
-                <Text style={[styles.pathSegmentText, styles.pathSegmentCurrent]}>
-                  Unfiled
-                </Text>
+                <View
+                  style={[
+                    styles.pathSegmentActivePill,
+                    { backgroundColor: activeCrumbFill },
+                  ]}
+                >
+                  <Text style={styles.pathSegmentActiveText}>
+                    Unfiled
+                  </Text>
+                </View>
               </>
             ) : (
               breadcrumb.map((node, idx) => {
@@ -1387,13 +1423,19 @@ export default function FileExplorerScreen() {
                         if (!isLast) handleNavigateFolder(node.id);
                       }}
                       hitSlop={4}
-                      style={styles.pathSegmentBtn}
+                      style={[
+                        styles.pathSegmentBtn,
+                        isLast && [
+                          styles.pathSegmentActivePill,
+                          { backgroundColor: activeCrumbFill },
+                        ],
+                      ]}
                     >
                       <Text
                         numberOfLines={1}
                         style={[
                           styles.pathSegmentText,
-                          isLast && styles.pathSegmentCurrent,
+                          isLast && styles.pathSegmentActiveText,
                         ]}
                       >
                         {node.name}
@@ -1517,7 +1559,7 @@ export default function FileExplorerScreen() {
       </View>
       )}
 
-      {/* MAIN DIRECTORY VIEW: Stitch Root Home (Hero Pulse, Courier Mix, Folder Cards, Unfiled Row) */}
+      {/* MAIN DIRECTORY VIEW: Universal Outlined Containers & 2-Col Gradient Folder Cards */}
       {!isInsideDirectory ? (
         <RootHomeView
           isRefundList={isRefundList}
@@ -1529,8 +1571,6 @@ export default function FileExplorerScreen() {
           activeBatchFolderId={rootSummary.activeBatchFolder?.id ?? null}
           courierMix={rootSummary.courierMix}
           isTodayMix={rootSummary.isTodayMix}
-          selectedRootCourier={rootCourierFilter}
-          onToggleRootCourier={handleToggleRootCourier}
           rootSearch={search}
           searchMatchedParcels={rootSummary.searchMatchedParcels}
           onOpenParcel={handleOpenParcel}
@@ -1547,7 +1587,6 @@ export default function FileExplorerScreen() {
             setManagedFolder(target);
             setFolderModalMode('manage');
           }}
-          onCopyFolder={(folder) => void handleCopySpecificFolder(folder)}
           onOpenUnfiled={() => setViewingUnfiled(true)}
         />
       ) : (
@@ -1591,7 +1630,7 @@ export default function FileExplorerScreen() {
                   <Text style={styles.bulkPillText}>Move</Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => void handleCopySelected()}
+                  onPress={handleCopySelected}
                   disabled={selectedIds.size === 0}
                   style={[styles.bulkPillBtn, selectedIds.size === 0 && styles.bulkDisabled]}
                 >
@@ -1860,6 +1899,96 @@ export default function FileExplorerScreen() {
           });
         }}
       />
+
+      {/* Batch Copy Overlay Menu (Tracking Codes / SKUs Only / Tracking + SKU TSV) */}
+      {copyMenuTarget !== null ? (
+        <View style={styles.copyOverlayBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setCopyMenuTarget(null)}
+            accessibilityLabel="Close copy menu"
+          />
+          <View style={styles.copyMenuCard}>
+            <View style={styles.copyMenuHeader}>
+              <View style={styles.copyMenuTitleCol}>
+                <Text style={styles.copyMenuTitle}>Batch Copy</Text>
+                <Text style={styles.copyMenuSubtitle}>
+                  {copyMenuTarget === 'selected'
+                    ? `${copyMenuItems.length} selected item${copyMenuItems.length === 1 ? '' : 's'}`
+                    : `${copyMenuItems.length} item${copyMenuItems.length === 1 ? '' : 's'} in ${activeFolder?.name ?? 'Unfiled'}`}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setCopyMenuTarget(null)}
+                hitSlop={8}
+                style={styles.copyCloseBtn}
+                accessibilityLabel="Cancel copy"
+              >
+                <MaterialIcons name="close" size={18} color="#475569" />
+              </Pressable>
+            </View>
+
+            <Pressable
+              onPress={() => void executeBatchCopy('tracking')}
+              style={({ pressed }) => [styles.copyOptionBtn, pressed && styles.copyOptionPressed]}
+            >
+              <View style={[styles.copyOptionIcon, { backgroundColor: '#ECFDF5' }]}>
+                <MaterialIcons name="qr-code-2" size={18} color="#006C49" />
+              </View>
+              <View style={styles.copyOptionTextCol}>
+                <Text style={styles.copyOptionTitle}>
+                  Tracking Codes ({copyMenuItems.length})
+                </Text>
+                <Text style={styles.copyOptionDesc}>One tracking number per line</Text>
+              </View>
+              <MaterialIcons name="chevron-right" size={18} color="#94A3B8" />
+            </Pressable>
+
+            <Pressable
+              onPress={() => void executeBatchCopy('sku')}
+              disabled={copyMenuSkuCount === 0}
+              style={({ pressed }) => [
+                styles.copyOptionBtn,
+                copyMenuSkuCount === 0 && styles.copyOptionDisabled,
+                pressed && copyMenuSkuCount > 0 && styles.copyOptionPressed,
+              ]}
+            >
+              <View style={[styles.copyOptionIcon, { backgroundColor: '#EEF2FF' }]}>
+                <MaterialIcons name="inventory-2" size={18} color="#4338CA" />
+              </View>
+              <View style={styles.copyOptionTextCol}>
+                <Text style={styles.copyOptionTitle}>
+                  SKUs Only ({copyMenuSkuCount} with SKU)
+                </Text>
+                <Text style={styles.copyOptionDesc}>
+                  {copyMenuSkuCount === 0
+                    ? 'No SKUs saved in these records yet'
+                    : 'Non-empty SKUs, one per line'}
+                </Text>
+              </View>
+              <MaterialIcons name="chevron-right" size={18} color="#94A3B8" />
+            </Pressable>
+
+            <Pressable
+              onPress={() => void executeBatchCopy('tsv')}
+              style={({ pressed }) => [styles.copyOptionBtn, pressed && styles.copyOptionPressed]}
+            >
+              <View style={[styles.copyOptionIcon, { backgroundColor: '#F1F5F9' }]}>
+                <MaterialIcons name="table-rows" size={18} color="#0F172A" />
+              </View>
+              <View style={styles.copyOptionTextCol}>
+                <Text style={styles.copyOptionTitle}>
+                  Tracking + SKU (Sheet TSV)
+                </Text>
+                <Text style={styles.copyOptionDesc}>
+                  Tab-separated for 2-column Sheets/Excel paste
+                </Text>
+              </View>
+              <MaterialIcons name="chevron-right" size={18} color="#94A3B8" />
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -1876,7 +2005,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   rootHeaderRefund: {
-    backgroundColor: '#FEF2F2',
+    backgroundColor: '#EEF2FF',
+    borderBottomColor: '#C7D2FE',
   },
   rootHeaderRow: {
     flexDirection: 'row',
@@ -1903,7 +2033,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#ECFDF5',
   },
   rootHeaderIconBoxRefund: {
-    backgroundColor: '#DC2626',
+    backgroundColor: '#4338CA',
   },
   rootHeaderTitleCol: {
     flex: 1,
@@ -2014,6 +2144,16 @@ const styles = StyleSheet.create({
   pathSegmentCurrent: {
     fontFamily: 'Inter_700Bold',
     color: '#0F172A',
+  },
+  pathSegmentActivePill: {
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  pathSegmentActiveText: {
+    fontFamily: 'Inter_700Bold',
+    color: '#FFFFFF',
+    fontSize: 12,
   },
   headerMiniIconBtn: {
     width: 28,
@@ -2197,7 +2337,7 @@ const styles = StyleSheet.create({
   colHeaderImg: { width: 24, textAlign: 'center' },
   colHeaderCode: { flex: 1, paddingLeft: 5 },
   colHeaderCourier: { width: 78, textAlign: 'center' },
-  colHeaderTime: { width: 54, textAlign: 'right' },
+  colHeaderTime: { width: 68, textAlign: 'right' },
   listContent: { paddingBottom: 152 },
   emptyContainer: { paddingBottom: 152, flexGrow: 1 },
   sectionHeader: {
@@ -2210,16 +2350,16 @@ const styles = StyleSheet.create({
     borderBottomColor: '#CBD5E1',
   },
   sectionHeaderNormal: { backgroundColor: '#E2E8F0' },
-  sectionHeaderRefund: { backgroundColor: '#FEF2F2' },
+  sectionHeaderRefund: { backgroundColor: '#EEF2FF' },
   sectionHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 },
   sectionHeaderTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 11.5, flex: 1 },
   sectionCountBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 },
   sectionCountBadgeNormal: { backgroundColor: 'rgba(255,255,255,0.75)' },
-  sectionCountBadgeRefund: { backgroundColor: '#FEE2E2' },
-  sectionHeaderCount: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 10.5 },
+  sectionCountBadgeRefund: { backgroundColor: '#E0E7FF' },
+  sectionHeaderCount: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 10.5, fontVariant: ['tabular-nums'] },
   sectionHeaderTextNormal: { color: '#0F172A' },
   sectionHeaderCountNormal: { color: '#334155' },
-  sectionHeaderTextRefund: { color: '#991B1B' },
+  sectionHeaderTextRefund: { color: '#312E81' },
   row: {
     height: ROW_HEIGHT,
     flexDirection: 'row',
@@ -2237,6 +2377,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: '#64748B',
     textAlign: 'center',
+    fontVariant: ['tabular-nums'],
   },
   imgCol: { width: 24, alignItems: 'center', justifyContent: 'center' },
   photoBtn: {
@@ -2254,8 +2395,13 @@ const styles = StyleSheet.create({
   courierCol: { width: 78, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
   courierBadge: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4, borderWidth: 1, maxWidth: '100%' },
   courierText: { fontFamily: 'Inter_600SemiBold', fontSize: 9 },
-  timeCol: { width: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 3 },
-  timeText: { fontFamily: 'JetBrainsMono_500Medium', fontSize: 9.5, color: '#475569' },
+  timeCol: { width: 68, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 3 },
+  timeText: {
+    fontFamily: 'JetBrainsMono_500Medium',
+    fontSize: 9.5,
+    color: '#475569',
+    fontVariant: ['tabular-nums'],
+  },
   syncDot: { width: 5, height: 5, borderRadius: 2.5 },
   fabWrap: { position: 'absolute', right: 16, zIndex: 45 },
   fabButton: {
@@ -2269,5 +2415,97 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.28,
     shadowRadius: 12,
     elevation: 10,
+  },
+  copyOverlayBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(11, 15, 20, 0.56)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+    zIndex: 80,
+  },
+  copyMenuCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    padding: 16,
+    gap: 10,
+  },
+  copyMenuHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  copyMenuTitleCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  copyMenuTitle: {
+    fontFamily: 'Inter_700Bold',
+    fontSize: 16,
+    color: '#0F172A',
+  },
+  copyMenuSubtitle: {
+    fontFamily: 'JetBrainsMono_500Medium',
+    fontSize: 11.5,
+    color: '#475569',
+  },
+  copyCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  copyOptionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  copyOptionPressed: {
+    backgroundColor: '#E2E8F0',
+  },
+  copyOptionDisabled: {
+    opacity: 0.45,
+  },
+  copyOptionIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  copyOptionTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  copyOptionTitle: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 13.5,
+    color: '#0F172A',
+  },
+  copyOptionDesc: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 11.5,
+    color: '#475569',
   },
 });

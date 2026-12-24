@@ -9,7 +9,7 @@ import {
   COURIERS,
   FolderRecord,
   formatDateFolder,
-  formatTimeHms,
+  formatTime12h,
   getDescendantFolderIds,
   getFolderDepth,
   MAX_FOLDER_DEPTH,
@@ -56,6 +56,7 @@ import {
   saveOrganizedParcelPhoto,
 } from '../lib/imageStorage';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { autoSyncParcelToSheetIfEnabled } from '../lib/sheetSync';
 import { useAuthStore } from './useAuthStore';
 import { useNotificationStore } from './useNotificationStore';
 import { registerSyncCompleteListener, useSyncStore } from './useSyncStore';
@@ -105,7 +106,7 @@ export function getParcelDisplayMeta(parcel: ParcelRecord): ParcelDisplayMeta {
   if (cached) return cached;
   const meta: ParcelDisplayMeta = {
     dateKey: formatDateFolder(parcel.scannedAt),
-    timeHms: formatTimeHms(parcel.scannedAt),
+    timeHms: formatTime12h(parcel.scannedAt),
     trackingLower: parcel.trackingNumber.toLowerCase(),
     courierLower: parcel.courier.toLowerCase(),
     folderLower: (parcel.folderName ?? '').toLowerCase(),
@@ -1203,6 +1204,7 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       }));
       useSyncStore.getState().recordEnqueuedItem(syncItem.sizeBytes);
       triggerBackgroundSync();
+      autoSyncParcelToSheetIfEnabled(feedback.parcel);
 
       useNotificationStore.getState().notify({
         type: 'success',

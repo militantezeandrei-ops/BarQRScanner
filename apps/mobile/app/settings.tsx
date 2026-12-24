@@ -660,7 +660,7 @@ export default function SettingsScreen() {
             <View className="flex-row items-center gap-3">
               <MaterialIcons name="cloud-sync" size={20} color="#006C49" />
               <Text className="font-medium text-sm text-light-on-surface">
-                Cloud Text Sync
+                Google Sheets / Cloud Sync
               </Text>
             </View>
             <View className="flex-row items-center gap-2">

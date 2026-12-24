@@ -10,7 +10,7 @@ import {
   COURIER_COLORS,
   COURIERS,
   formatBytes,
-  formatDateTime,
+  formatDateTime12h,
   getFolderPathString,
   ParcelListType,
 } from '@scantrack/shared';
@@ -185,7 +185,7 @@ export default function ParcelDetailsScreen() {
           <View className="flex-row items-center justify-between pt-1">
             <Text className="font-medium text-xs text-light-on-surface-variant">Date &amp; Time</Text>
             <Text className="font-mono text-xs text-light-on-surface">
-              {formatDateTime(parcel.scannedAt)}
+              {formatDateTime12h(parcel.scannedAt)}
             </Text>
           </View>
         </View>
@@ -216,9 +216,10 @@ export default function ParcelDetailsScreen() {
             <Pressable
               disabled={savingList}
               onPress={() => void handleMoveList('refund')}
+              style={currentListType === 'refund' ? { backgroundColor: '#4F46E5' } : undefined}
               className={`px-3 py-1.5 rounded-full ${
                 currentListType === 'refund'
-                  ? 'bg-duplicate'
+                  ? ''
                   : 'bg-light-surface-container-low border border-light-outline-variant'
               }`}
             >
@@ -277,7 +278,7 @@ export default function ParcelDetailsScreen() {
               color={
                 parcel.folderName
                   ? currentListType === 'refund'
-                    ? '#DC2626'
+                    ? '#4338CA'
                     : '#047857'
                   : '#64748B'
               }
