@@ -173,13 +173,16 @@ function matchCourierHeader_(rawHeader) {
 function matchTrackingHeader_(rawHeader) {
   const h = normalizeHeader_(rawHeader);
   if (!h) return false;
-  return TRACKING_HEADER_ALIASES.has(h);
+  if (TRACKING_HEADER_ALIASES.has(h)) return true;
+  if (matchCourierHeader_(rawHeader) !== null) return false;
+  return h.indexOf('TRACKING') !== -1 || h.indexOf('WAYBILL') !== -1;
 }
 
 function matchSkuHeader_(rawHeader) {
   const h = normalizeHeader_(rawHeader);
   if (!h) return false;
-  return SKU_HEADER_ALIASES.has(h);
+  if (SKU_HEADER_ALIASES.has(h)) return true;
+  return h.indexOf('SKU') !== -1;
 }
 
 function extractSpreadsheetId_(url) {
@@ -188,8 +191,11 @@ function extractSpreadsheetId_(url) {
 }
 
 function extractGid_(url) {
-  const match = String(url || '').match(/[#?&]gid=(\\d+)/);
-  return match ? Number(match[1]) : null;
+  const str = String(url || '');
+  const hashMatch = str.match(/#gid=(\\d+)/);
+  if (hashMatch) return Number(hashMatch[1]);
+  const queryMatch = str.match(/[?&]gid=(\\d+)/);
+  return queryMatch ? Number(queryMatch[1]) : null;
 }
 
 function jsonResponse_(payload) {
@@ -215,7 +221,7 @@ function resolveTargetSheet_(spreadsheetUrl, sheetName) {
   }
 
   if (!ss) {
-    throw new Error('No target spreadsheet found. Paste a valid Google Sheet URL in ZDM.');
+    throw new Error('No target spreadsheet linked yet. Paste a Google Sheet URL in ZDM (shared as "Anyone with link can edit").');
   }
 
   const sheets = ss.getSheets();
@@ -268,6 +274,20 @@ function resolveTargetSheet_(spreadsheetUrl, sheetName) {
     sheetName: sheet.getName(),
     availableTabs: availableTabs,
   };
+}
+
+function ensureRowCapacity_(sheet, neededLastRow) {
+  if (typeof sheet.getMaxRows !== 'function' || typeof sheet.insertRowsAfter !== 'function') {
+    return;
+  }
+  const maxRows = sheet.getMaxRows();
+  if (neededLastRow > maxRows) {
+    sheet.insertRowsAfter(maxRows, neededLastRow - maxRows);
+  }
+}
+
+function readRangeStrings_(range) {
+  return typeof range.getDisplayValues === 'function' ? range.getDisplayValues() : range.getValues();
 }
 
 function scanHeaders_(sheet, requestedMode) {
@@ -411,8 +431,10 @@ function doGet(e) {
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  let hasLock = false;
   try {
+    lock.waitLock(15000);
+    hasLock = true;
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     const rows = Array.isArray(body.rows) ? body.rows : [];
     const requestedMode = String(body.mode || 'auto').trim();
@@ -464,7 +486,7 @@ function doPost(e) {
 
         if (lastRow > layout.headerRow) {
           const numRows = lastRow - layout.headerRow;
-          const colVals = sheet.getRange(layout.headerRow + 1, colIdx, numRows, 1).getValues();
+          const colVals = readRangeStrings_(sheet.getRange(layout.headerRow + 1, colIdx, numRows, 1));
           for (let r = 0; r < colVals.length; r++) {
             const raw = String(colVals[r][0] || '').trim();
             if (raw !== '') {
@@ -488,7 +510,10 @@ function doPost(e) {
 
         if (toAppend.length > 0) {
           const startRow = layout.headerRow + 1 + lastFilledOffset;
-          sheet.getRange(startRow, colIdx, toAppend.length, 1).setValues(toAppend);
+          ensureRowCapacity_(sheet, startRow + toAppend.length - 1);
+          const writeRange = sheet.getRange(startRow, colIdx, toAppend.length, 1);
+          writeRange.setNumberFormat('@');
+          writeRange.setValues(toAppend);
           added += toAppend.length;
         }
       }
@@ -519,10 +544,12 @@ function doPost(e) {
 
     if (lastRow > layout.headerRow) {
       const numRows = lastRow - layout.headerRow;
-      const trackVals = sheet.getRange(layout.headerRow + 1, layout.trackingCol, numRows, 1).getValues();
+      const trackVals = readRangeStrings_(
+        sheet.getRange(layout.headerRow + 1, layout.trackingCol, numRows, 1)
+      );
       const skuVals =
         layout.skuCol > 0
-          ? sheet.getRange(layout.headerRow + 1, layout.skuCol, numRows, 1).getValues()
+          ? readRangeStrings_(sheet.getRange(layout.headerRow + 1, layout.skuCol, numRows, 1))
           : null;
 
       for (let r = 0; r < numRows; r++) {
@@ -561,7 +588,9 @@ function doPost(e) {
       const existing = existingByTracking[upper];
       if (existing) {
         if (layout.skuCol > 0 && !existing.hasSku && sku !== '') {
-          sheet.getRange(existing.rowNum, layout.skuCol).setValue(sku);
+          const skuCell = sheet.getRange(existing.rowNum, layout.skuCol);
+          skuCell.setNumberFormat('@');
+          skuCell.setValue(sku);
           existing.hasSku = true;
           skuFilled++;
         } else {
@@ -588,13 +617,14 @@ function doPost(e) {
 
     if (toAppendTracking.length > 0) {
       const startRow = lastFilledRow + 1;
-      sheet
-        .getRange(startRow, layout.trackingCol, toAppendTracking.length, 1)
-        .setValues(toAppendTracking);
+      ensureRowCapacity_(sheet, startRow + toAppendTracking.length - 1);
+      const trackRange = sheet.getRange(startRow, layout.trackingCol, toAppendTracking.length, 1);
+      trackRange.setNumberFormat('@');
+      trackRange.setValues(toAppendTracking);
       if (layout.skuCol > 0) {
-        sheet
-          .getRange(startRow, layout.skuCol, toAppendSku.length, 1)
-          .setValues(toAppendSku);
+        const skuRange = sheet.getRange(startRow, layout.skuCol, toAppendSku.length, 1);
+        skuRange.setNumberFormat('@');
+        skuRange.setValues(toAppendSku);
       }
       added = toAppendTracking.length;
     }
@@ -615,7 +645,7 @@ function doPost(e) {
       error: String(err && err.message ? err.message : err),
     });
   } finally {
-    lock.releaseLock();
+    if (hasLock) lock.releaseLock();
   }
 }
 `;
@@ -824,16 +854,19 @@ export async function inspectSheetTarget(
     };
   }
 
-  const queryParts = ['action=inspect'];
-  const spreadsheetUrl = target?.spreadsheetUrl?.trim() ?? '';
-  const sheetName = target?.sheetName?.trim() ?? '';
-  const mode = target?.formatMode ?? 'auto';
-  if (spreadsheetUrl) queryParts.push(`spreadsheetUrl=${encodeURIComponent(spreadsheetUrl)}`);
-  if (sheetName) queryParts.push(`sheetName=${encodeURIComponent(sheetName)}`);
-  if (mode) queryParts.push(`mode=${encodeURIComponent(mode)}`);
+  let fullUrl = trimmed;
+  if (target !== undefined) {
+    const queryParts = ['action=inspect'];
+    const spreadsheetUrl = target.spreadsheetUrl?.trim() ?? '';
+    const sheetName = target.sheetName?.trim() ?? '';
+    const mode = target.formatMode ?? 'auto';
+    if (spreadsheetUrl) queryParts.push(`spreadsheetUrl=${encodeURIComponent(spreadsheetUrl)}`);
+    if (sheetName) queryParts.push(`sheetName=${encodeURIComponent(sheetName)}`);
+    if (mode) queryParts.push(`mode=${encodeURIComponent(mode)}`);
 
-  const sep = trimmed.includes('?') ? '&' : '?';
-  const fullUrl = `${trimmed}${sep}${queryParts.join('&')}`;
+    const sep = trimmed.includes('?') ? '&' : '?';
+    fullUrl = `${trimmed}${sep}${queryParts.join('&')}`;
+  }
 
   try {
     const response = await fetch(fullUrl, {
@@ -884,7 +917,10 @@ export async function syncParcelsToSheet(
     return { ok: true, syncedCount: 0, added: 0, skipped: 0 };
   }
 
-  const rows = parcels.map((p) => ({
+  const ordered = [...parcels].sort(
+    (a, b) => new Date(a.scannedAt).getTime() - new Date(b.scannedAt).getTime()
+  );
+  const rows = ordered.map((p) => ({
     tracking_number: p.trackingNumber,
     courier: p.courier,
     sku: (p.sku ?? '').trim(),

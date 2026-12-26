@@ -1330,16 +1330,23 @@ export default function FileExplorerScreen() {
 
   const handleTestFolderSheetTarget = useCallback(
     async (target: SheetTargetConfig) => {
-      const overrideUrl = target.spreadsheetUrl.trim();
-      const useOverrideAsWebhook =
-        overrideUrl.length > 0 && classifySheetUrl(overrideUrl) === 'webhook';
-      const endpoint = useOverrideAsWebhook ? overrideUrl : sheetSyncConfig.endpointUrl.trim();
-      const inspectTarget: SheetTargetConfig = useOverrideAsWebhook
-        ? { spreadsheetUrl: '', sheetName: target.sheetName.trim(), formatMode: target.formatMode }
-        : target;
-      return inspectSheetTarget(endpoint, inspectTarget);
+      const latestCfg = await loadSheetSyncConfig();
+      const tempFolderId = '__inspect_draft__';
+      const effectiveCfg: SheetSyncConfig = {
+        ...latestCfg,
+        folderTargets: {
+          ...latestCfg.folderTargets,
+          [tempFolderId]: target,
+        },
+      };
+      const resolved = resolveSheetTarget(
+        effectiveCfg,
+        managedFolder?.listType ?? activeListType,
+        tempFolderId
+      );
+      return inspectSheetTarget(resolved.endpointUrl, resolved.target);
     },
-    [sheetSyncConfig.endpointUrl]
+    [managedFolder, activeListType]
   );
 
   const handleSyncFolderParcels = useCallback(
@@ -1383,6 +1390,7 @@ export default function FileExplorerScreen() {
           if ((res.added ?? 0) > 0) parts.push(`+${res.added} added`);
           if ((res.skuFilled ?? 0) > 0) parts.push(`${res.skuFilled} SKU filled`);
           if ((res.skipped ?? 0) > 0) parts.push(`${res.skipped} skipped`);
+          if ((res.unmatched ?? 0) > 0) parts.push(`${res.unmatched} unmatched`);
           useNotificationStore.getState().notify({
             type: 'sync',
             title: `Synced ${res.sheetName ?? folderObj.name}`,
