@@ -1,105 +1,537 @@
 /**
- * ZDM Parcel Scanner -> Google Sheets / AppSheet Live Sync (Code.gs)
+ * ZDM Parcel Scanner -> Adaptive Append-Only Google Sheets / AppSheet Sync (Code.gs)
  *
- * Setup (takes ~60 seconds, works with any Google Sheet you can edit):
- * 1. Open your Google Sheet -> Extensions -> Apps Script.
- * 2. Delete any code there, paste this entire file, and click Save.
- * 3. Click Deploy -> New deployment -> select "Web app".
+ * DEPLOY ONCE — works with ALL your spreadsheets, including new daily sheets!
+ *
+ * Setup (takes ~60 seconds):
+ * 1. Go to https://script.google.com -> New project (or inside any Google Sheet: Extensions -> Apps Script).
+ * 2. Delete any starter code, paste this entire file, and click Save.
+ * 3. Click Deploy -> New deployment -> Select type: "Web app".
  *    - Execute as: Me
- *    - Who has access: Anyone
- * 4. Click Deploy, authorize, copy the Web app URL (ends in /exec),
- *    and paste it into ZDM -> Settings -> Google Sheets / Cloud Sync.
+ *    - Who has access: Anyone   <-- IMPORTANT (otherwise you get HTTP 401!)
+ * 4. Click Deploy, authorize, and copy the Web app URL (ends in /exec).
+ * 5. Paste that single /exec URL into ZDM -> Settings -> Google Sheets & Sync -> Master Endpoint.
  *
- * Google AppSheet reads this same Google Sheet automatically!
+ * Non-destructive guarantee:
+ * - STRICTLY APPEND-ONLY: never clears, edits, or overwrites any existing cell or data.
+ * - Mode A ("courier_columns"): 9-column courier matrix for Scans & Return Tracker (Tracking Number ONLY).
+ *   Appends strictly below the last filled cell of each courier column independently; skips duplicates.
+ * - Mode B ("tracking_sku"): Return Waybill format (Tracking Number + SKU).
+ *   Appends new rows below existing data; for existing tracking numbers, ONLY fills SKU if that cell is blank.
+ * - New sheet or tab per date? Just paste the new Sheet link (with #gid=...) or Tab Name in ZDM.
+ *   You never need to edit or redeploy this script.
+ * - Google AppSheet reads the same Google Sheet automatically!
  */
-const HEADERS = [
-  'Tracking Number',
-  'Courier',
-  'List',
-  'Folder',
-  'SKU',
-  'Format',
-  'Date',
-  'Time',
-  'Status',
+
+const COURIER_MATRIX_HEADERS = [
+  'LEX/LAZADA',
+  'SPX/SHOPEE',
+  'FLASH EXPRESS',
+  'JNT EXPRESS',
+  'XIMEX/XDE',
+  'YTO EXPRESS',
+  'J&T CARGO',
+  'NINJA VAN',
+  'DROP OFF',
 ];
 
-function getOrCreateSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getSheets()[0];
-  if (sheet.getLastRow() === 0) {
-    sheet.appendRow(HEADERS);
-    sheet.setFrozenRows(1);
-  }
-  return sheet;
+const TRACKING_SKU_HEADERS = ['Tracking Number', 'SKU'];
+
+const TRACKING_HEADER_ALIASES = new Set([
+  'TRACKING NUMBER',
+  'TRACKING NO',
+  'TRACKING NO.',
+  'TRACKING #',
+  'TRACKING',
+  'TRACKING CODE',
+  'WAYBILL',
+  'WAYBILL NO',
+  'WAYBILL NO.',
+  'WAYBILL NUMBER',
+  'AWB',
+  'PARCEL ID',
+  'ORDER ID',
+]);
+
+const SKU_HEADER_ALIASES = new Set([
+  'SKU',
+  'ITEM SKU',
+  'PRODUCT SKU',
+  'SKU CODE',
+  'ITEM CODE',
+]);
+
+function normalizeHeader_(value) {
+  return String(value || '')
+    .toUpperCase()
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-function doGet() {
+function matchCourierHeader_(rawHeader) {
+  const h = normalizeHeader_(rawHeader);
+  if (!h) return null;
+
+  // Check J&T Cargo BEFORE J&T Express so "J&T CARGO" / "JNT CARGO" never mis-map.
+  if (h.indexOf('CARGO') !== -1) return 'J&T Cargo';
+  if (h.indexOf('LEX') !== -1 || h.indexOf('LAZADA') !== -1 || h.indexOf('LEL') !== -1 || h.indexOf('LZD') !== -1) {
+    return 'LEX/Lazada';
+  }
+  if (h.indexOf('SPX') !== -1 || h.indexOf('SHOPEE') !== -1) return 'SPX/Shopee';
+  if (h.indexOf('FLASH') !== -1 || h.indexOf('FLPH') !== -1) return 'Flash Express';
+  if (h.indexOf('J&T') !== -1 || h.indexOf('JNT') !== -1) return 'J&T Express';
+  if (h.indexOf('XDE') !== -1 || h.indexOf('XIMEX') !== -1) return 'XDE';
+  if (h.indexOf('YTO') !== -1) return 'YTO Express';
+  if (h.indexOf('NINJA') !== -1 || h === 'NV' || h === 'NINJAVAN') return 'Ninja Van';
+  if (h.indexOf('DROP') !== -1) return 'Drop Off';
+
+  return null;
+}
+
+function matchTrackingHeader_(rawHeader) {
+  const h = normalizeHeader_(rawHeader);
+  if (!h) return false;
+  return TRACKING_HEADER_ALIASES.has(h);
+}
+
+function matchSkuHeader_(rawHeader) {
+  const h = normalizeHeader_(rawHeader);
+  if (!h) return false;
+  return SKU_HEADER_ALIASES.has(h);
+}
+
+function extractSpreadsheetId_(url) {
+  const match = String(url || '').match(/\/d\/([a-zA-Z0-9-_]+)/);
+  return match ? match[1] : null;
+}
+
+function extractGid_(url) {
+  const match = String(url || '').match(/[#?&]gid=(\d+)/);
+  return match ? Number(match[1]) : null;
+}
+
+function jsonResponse_(payload) {
   return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, service: 'ZDM Sheet Sync' }))
+    .createTextOutput(JSON.stringify(payload))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+function resolveTargetSheet_(spreadsheetUrl, sheetName) {
+  const cleanUrl = String(spreadsheetUrl || '').trim();
+  const cleanTab = String(sheetName || '').trim();
+
+  let ss;
+  if (cleanUrl) {
+    const id = extractSpreadsheetId_(cleanUrl);
+    if (id) {
+      ss = SpreadsheetApp.openById(id);
+    } else {
+      ss = SpreadsheetApp.openByUrl(cleanUrl);
+    }
+  } else {
+    ss = SpreadsheetApp.getActiveSpreadsheet();
+  }
+
+  if (!ss) {
+    throw new Error('No target spreadsheet found. Paste a valid Google Sheet URL in ZDM.');
+  }
+
+  const sheets = ss.getSheets();
+  const availableTabs = sheets.map(function (s) {
+    return s.getName();
+  });
+
+  let sheet = null;
+  if (cleanTab) {
+    for (let i = 0; i < sheets.length; i++) {
+      if (sheets[i].getName() === cleanTab) {
+        sheet = sheets[i];
+        break;
+      }
+    }
+    if (!sheet) {
+      const targetLower = cleanTab.toLowerCase();
+      for (let i = 0; i < sheets.length; i++) {
+        if (sheets[i].getName().trim().toLowerCase() === targetLower) {
+          sheet = sheets[i];
+          break;
+        }
+      }
+    }
+    if (!sheet) {
+      throw new Error(
+        'Tab "' + cleanTab + '" not found in "' + ss.getName() + '". Available tabs: ' + availableTabs.join(', ')
+      );
+    }
+  } else if (cleanUrl) {
+    const gid = extractGid_(cleanUrl);
+    if (gid !== null) {
+      for (let i = 0; i < sheets.length; i++) {
+        if (sheets[i].getSheetId() === gid) {
+          sheet = sheets[i];
+          break;
+        }
+      }
+    }
+  }
+
+  if (!sheet) {
+    sheet = sheets[0];
+  }
+
+  return {
+    ss: ss,
+    sheet: sheet,
+    spreadsheetName: ss.getName(),
+    sheetName: sheet.getName(),
+    availableTabs: availableTabs,
+  };
+}
+
+function scanHeaders_(sheet, requestedMode) {
+  const lastRow = sheet.getLastRow();
+  const lastCol = sheet.getLastColumn();
+  if (lastRow === 0 || lastCol === 0) {
+    return {
+      isEmpty: true,
+      mode: 'empty',
+      headerRow: 1,
+      courierCols: {},
+      trackingCol: 0,
+      skuCol: 0,
+    };
+  }
+
+  const scanRows = Math.min(5, lastRow);
+  const scanWidth = Math.min(Math.max(lastCol, 1), 40);
+  const grid = sheet.getRange(1, 1, scanRows, scanWidth).getValues();
+
+  let best = {
+    score: -1,
+    headerRow: 1,
+    courierCols: {},
+    trackingCol: 0,
+    skuCol: 0,
+  };
+
+  for (let r = 0; r < grid.length; r++) {
+    const row = grid[r];
+    const courierCols = {};
+    let trackingCol = 0;
+    let skuCol = 0;
+
+    for (let c = 0; c < row.length; c++) {
+      const cell = row[c];
+      if (!String(cell || '').trim()) continue;
+      const colNum = c + 1;
+
+      const courierKey = matchCourierHeader_(cell);
+      if (courierKey && !courierCols[courierKey]) {
+        courierCols[courierKey] = colNum;
+      }
+      if (!trackingCol && matchTrackingHeader_(cell)) {
+        trackingCol = colNum;
+      }
+      if (!skuCol && matchSkuHeader_(cell)) {
+        skuCol = colNum;
+      }
+    }
+
+    const courierCount = Object.keys(courierCols).length;
+    const score = courierCount * 2 + (trackingCol > 0 ? 3 : 0) + (skuCol > 0 ? 2 : 0);
+    if (score > best.score) {
+      best = {
+        score: score,
+        headerRow: r + 1,
+        courierCols: courierCols,
+        trackingCol: trackingCol,
+        skuCol: skuCol,
+      };
+    }
+  }
+
+  const courierCount = Object.keys(best.courierCols).length;
+  let mode;
+  if (requestedMode === 'courier_columns') {
+    mode = 'courier_columns';
+  } else if (requestedMode === 'tracking_sku') {
+    mode = 'tracking_sku';
+  } else if (courierCount >= 2) {
+    mode = 'courier_columns';
+  } else if (best.trackingCol > 0) {
+    mode = 'tracking_sku';
+  } else if (courierCount > 0) {
+    mode = 'courier_columns';
+  } else {
+    mode = 'tracking_sku';
+  }
+
+  return {
+    isEmpty: false,
+    mode: mode,
+    headerRow: best.headerRow,
+    courierCols: best.courierCols,
+    trackingCol: best.trackingCol,
+    skuCol: best.skuCol,
+  };
+}
+
+function detectSheetLayout_(sheet, requestedMode) {
+  if (sheet.getLastRow() === 0) {
+    const defaultHeaders =
+      requestedMode === 'tracking_sku' ? TRACKING_SKU_HEADERS : COURIER_MATRIX_HEADERS;
+    sheet.getRange(1, 1, 1, defaultHeaders.length).setValues([defaultHeaders]);
+    sheet.setFrozenRows(1);
+  }
+  return scanHeaders_(sheet, requestedMode);
+}
+
+function doGet(e) {
+  try {
+    const params = (e && e.parameter) || {};
+    const wantsInspect =
+      params.action === 'inspect' ||
+      Boolean(params.spreadsheetUrl) ||
+      Boolean(params.sheetName);
+
+    if (!wantsInspect) {
+      return jsonResponse_({
+        ok: true,
+        service: 'ZDM Adaptive Sheet Sync',
+      });
+    }
+
+    const modeParam = String(params.mode || 'auto').trim();
+    const target = resolveTargetSheet_(params.spreadsheetUrl || '', params.sheetName || '');
+    const layout = scanHeaders_(target.sheet, modeParam);
+
+    return jsonResponse_({
+      ok: true,
+      service: 'ZDM Adaptive Sheet Sync',
+      spreadsheetName: target.spreadsheetName,
+      sheetName: target.sheetName,
+      detectedMode: layout.mode,
+      headerRow: layout.headerRow,
+      matchedCouriers: Object.keys(layout.courierCols),
+      matchedColumns: {
+        trackingCol: layout.trackingCol,
+        skuCol: layout.skuCol,
+      },
+      availableTabs: target.availableTabs,
+    });
+  } catch (err) {
+    return jsonResponse_({
+      ok: false,
+      error: String(err && err.message ? err.message : err),
+    });
+  }
 }
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
+  lock.waitLock(15000);
   try {
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     const rows = Array.isArray(body.rows) ? body.rows : [];
-    const sheet = getOrCreateSheet_();
+    const requestedMode = String(body.mode || 'auto').trim();
+    const target = resolveTargetSheet_(body.spreadsheetUrl || '', body.sheetName || '');
+    const sheet = target.sheet;
+    const layout = detectSheetLayout_(sheet, requestedMode);
+
+    if (rows.length === 0) {
+      return jsonResponse_({
+        ok: true,
+        mode: layout.mode,
+        spreadsheetName: target.spreadsheetName,
+        sheetName: target.sheetName,
+        headerRow: layout.headerRow,
+        added: 0,
+        skipped: 0,
+      });
+    }
+
+    if (layout.mode === 'courier_columns') {
+      const lastRow = sheet.getLastRow();
+      const grouped = {};
+      let unmatched = 0;
+
+      for (let i = 0; i < rows.length; i++) {
+        const item = rows[i] || {};
+        const tracking = String(item.tracking_number || '').trim();
+        if (!tracking) continue;
+        const courierKey = matchCourierHeader_(item.courier);
+        if (!courierKey || !layout.courierCols[courierKey]) {
+          unmatched++;
+          continue;
+        }
+        if (!grouped[courierKey]) grouped[courierKey] = [];
+        grouped[courierKey].push(tracking);
+      }
+
+      let added = 0;
+      let skipped = 0;
+
+      const courierKeys = Object.keys(grouped);
+      for (let k = 0; k < courierKeys.length; k++) {
+        const courierKey = courierKeys[k];
+        const colIdx = layout.courierCols[courierKey];
+        const incoming = grouped[courierKey];
+
+        const existingSet = new Set();
+        let lastFilledOffset = 0;
+
+        if (lastRow > layout.headerRow) {
+          const numRows = lastRow - layout.headerRow;
+          const colVals = sheet.getRange(layout.headerRow + 1, colIdx, numRows, 1).getValues();
+          for (let r = 0; r < colVals.length; r++) {
+            const raw = String(colVals[r][0] || '').trim();
+            if (raw !== '') {
+              existingSet.add(raw.toUpperCase());
+              lastFilledOffset = r + 1;
+            }
+          }
+        }
+
+        const toAppend = [];
+        for (let j = 0; j < incoming.length; j++) {
+          const tracking = incoming[j];
+          const upper = tracking.toUpperCase();
+          if (existingSet.has(upper)) {
+            skipped++;
+          } else {
+            existingSet.add(upper);
+            toAppend.push([tracking]);
+          }
+        }
+
+        if (toAppend.length > 0) {
+          const startRow = layout.headerRow + 1 + lastFilledOffset;
+          sheet.getRange(startRow, colIdx, toAppend.length, 1).setValues(toAppend);
+          added += toAppend.length;
+        }
+      }
+
+      return jsonResponse_({
+        ok: true,
+        mode: 'courier_columns',
+        spreadsheetName: target.spreadsheetName,
+        sheetName: target.sheetName,
+        headerRow: layout.headerRow,
+        added: added,
+        skipped: skipped,
+        unmatched: unmatched,
+      });
+    }
+
+    // Mode B: tracking_sku (append-only; NEVER overwrites a non-empty SKU)
+    if (layout.trackingCol <= 0) {
+      return jsonResponse_({
+        ok: false,
+        error: 'No Tracking Number column found in row 1-5 of tab "' + target.sheetName + '".',
+      });
+    }
 
     const lastRow = sheet.getLastRow();
-    const existingRowByTracking = new Map();
-    if (lastRow > 1) {
-      const keys = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-      for (let i = 0; i < keys.length; i++) {
-        const key = String(keys[i][0] || '').trim().toUpperCase();
-        if (key) existingRowByTracking.set(key, i + 2);
+    const existingByTracking = {};
+    let lastFilledRow = layout.headerRow;
+
+    if (lastRow > layout.headerRow) {
+      const numRows = lastRow - layout.headerRow;
+      const trackVals = sheet.getRange(layout.headerRow + 1, layout.trackingCol, numRows, 1).getValues();
+      const skuVals =
+        layout.skuCol > 0
+          ? sheet.getRange(layout.headerRow + 1, layout.skuCol, numRows, 1).getValues()
+          : null;
+
+      for (let r = 0; r < numRows; r++) {
+        const tRaw = String(trackVals[r][0] || '').trim();
+        const sRaw = skuVals ? String(skuVals[r][0] || '').trim() : '';
+        const rowNum = layout.headerRow + 1 + r;
+        if (tRaw !== '' || sRaw !== '') {
+          lastFilledRow = rowNum;
+        }
+        if (tRaw !== '') {
+          const upper = tRaw.toUpperCase();
+          if (!existingByTracking[upper]) {
+            existingByTracking[upper] = {
+              rowNum: rowNum,
+              hasSku: sRaw !== '',
+            };
+          }
+        }
       }
     }
 
-    const toAppend = [];
-    let updated = 0;
+    const toAppendTracking = [];
+    const toAppendSku = [];
+    const pendingIndex = {};
+    let added = 0;
+    let skuFilled = 0;
+    let skipped = 0;
 
-    for (const item of rows) {
+    for (let i = 0; i < rows.length; i++) {
+      const item = rows[i] || {};
       const tracking = String(item.tracking_number || '').trim();
+      const sku = String(item.sku || '').trim();
       if (!tracking) continue;
-      const values = [
-        tracking,
-        String(item.courier || ''),
-        String(item.list_type || 'normal'),
-        String(item.folder || ''),
-        String(item.sku || ''),
-        String(item.barcode_format || ''),
-        String(item.scan_date || ''),
-        String(item.scan_time || ''),
-        String(item.status || 'verified'),
-      ];
 
-      const key = tracking.toUpperCase();
-      const rowNum = existingRowByTracking.get(key);
-      if (rowNum) {
-        sheet.getRange(rowNum, 1, 1, HEADERS.length).setValues([values]);
-        updated++;
-      } else {
-        toAppend.push(values);
-        existingRowByTracking.set(key, lastRow + toAppend.length);
+      const upper = tracking.toUpperCase();
+      const existing = existingByTracking[upper];
+      if (existing) {
+        if (layout.skuCol > 0 && !existing.hasSku && sku !== '') {
+          sheet.getRange(existing.rowNum, layout.skuCol).setValue(sku);
+          existing.hasSku = true;
+          skuFilled++;
+        } else {
+          skipped++;
+        }
+        continue;
       }
+
+      if (upper in pendingIndex) {
+        const pIdx = pendingIndex[upper];
+        if (!toAppendSku[pIdx][0] && sku !== '') {
+          toAppendSku[pIdx][0] = sku;
+          skuFilled++;
+        } else {
+          skipped++;
+        }
+        continue;
+      }
+
+      pendingIndex[upper] = toAppendTracking.length;
+      toAppendTracking.push([tracking]);
+      toAppendSku.push([sku]);
     }
 
-    if (toAppend.length > 0) {
+    if (toAppendTracking.length > 0) {
+      const startRow = lastFilledRow + 1;
       sheet
-        .getRange(sheet.getLastRow() + 1, 1, toAppend.length, HEADERS.length)
-        .setValues(toAppend);
+        .getRange(startRow, layout.trackingCol, toAppendTracking.length, 1)
+        .setValues(toAppendTracking);
+      if (layout.skuCol > 0) {
+        sheet
+          .getRange(startRow, layout.skuCol, toAppendSku.length, 1)
+          .setValues(toAppendSku);
+      }
+      added = toAppendTracking.length;
     }
 
-    return ContentService
-      .createTextOutput(JSON.stringify({ ok: true, added: toAppend.length, updated }))
-      .setMimeType(ContentService.MimeType.JSON);
+    return jsonResponse_({
+      ok: true,
+      mode: 'tracking_sku',
+      spreadsheetName: target.spreadsheetName,
+      sheetName: target.sheetName,
+      headerRow: layout.headerRow,
+      added: added,
+      skuFilled: skuFilled,
+      skipped: skipped,
+    });
   } catch (err) {
-    return ContentService
-      .createTextOutput(JSON.stringify({ ok: false, error: String(err) }))
-      .setMimeType(ContentService.MimeType.JSON);
+    return jsonResponse_({
+      ok: false,
+      error: String(err && err.message ? err.message : err),
+    });
   } finally {
     lock.releaseLock();
   }

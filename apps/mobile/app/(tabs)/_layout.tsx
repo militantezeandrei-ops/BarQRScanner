@@ -8,18 +8,21 @@ export default function TabsLayout() {
       tabBar={(props) => <DynamicIslandNav {...props} />}
       screenOptions={{
         headerShown: false,
+        lazy: false,
       }}
     >
       <Tabs.Screen
         name="index"
         options={{
           title: 'Table',
+          freezeOnBlur: true,
         }}
       />
       <Tabs.Screen
         name="scanner"
         options={{
           title: 'Scan',
+          freezeOnBlur: false,
         }}
       />
     </Tabs>

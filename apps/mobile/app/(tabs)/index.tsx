@@ -42,6 +42,7 @@ import {
   getDescendantFolderIds,
   getFolderBreadcrumb,
   getFolderPathString,
+  ParcelListType,
   ParcelRecord,
   SyncStatus,
 } from '@scantrack/shared';
@@ -52,6 +53,17 @@ import {
 import { useSyncStore } from '../../src/store/useSyncStore';
 import { useNotificationStore } from '../../src/store/useNotificationStore';
 import { isSupabaseConfigured } from '../../src/lib/supabase';
+import {
+  classifySheetUrl,
+  DEFAULT_SHEET_SYNC_CONFIG,
+  inspectSheetTarget,
+  loadSheetSyncConfig,
+  resolveSheetTarget,
+  setFolderSheetTarget,
+  SheetSyncConfig,
+  SheetTargetConfig,
+  syncParcelsToSheet,
+} from '../../src/lib/sheetSync';
 import { FolderModal } from '../../src/components/FolderModal';
 import { FolderPickerPopup } from '../../src/components/FolderPickerPopup';
 import {
@@ -59,6 +71,7 @@ import {
   RootHomeView,
 } from '../../src/components/RootHomeView';
 
+const EMPTY_PARCELS: ParcelRecord[] = [];
 const FILTER_COURIERS: Array<CourierCode | 'ALL'> = ['ALL', ...COURIERS];
 const MONTH_SHORT = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const HEADER_HEIGHT = 28;
@@ -423,17 +436,16 @@ export default function FileExplorerScreen() {
   const isFocused = useIsFocused();
 
   const activeListType = useScannerStore((s) => s.activeListType);
-  const parcels = useScannerStore((s) => s.parcels);
   const selectedScannerCourier = useScannerStore((s) => s.selectedScannerCourier);
   const folders = useScannerStore((s) => s.folders);
   const folderCounts = useScannerStore((s) => s.folderCounts);
-  const folderParcels = useScannerStore((s) => s.folderParcels);
+  const folderMetaById = useScannerStore((s) => s.folderMetaById);
+  const listStats = useScannerStore((s) => s.listRootStats[s.activeListType]);
   const unfiledNormalCount = useScannerStore((s) => s.unfiledNormalCount);
   const unfiledRefundCount = useScannerStore((s) => s.unfiledRefundCount);
   const activeNormalFolderId = useScannerStore((s) => s.activeNormalFolderId);
   const activeRefundFolderId = useScannerStore((s) => s.activeRefundFolderId);
   const setActiveFolder = useScannerStore((s) => s.setActiveFolder);
-  const loadFolderParcels = useScannerStore((s) => s.loadFolderParcels);
   const createFolder = useScannerStore((s) => s.createFolder);
   const renameFolder = useScannerStore((s) => s.renameFolder);
   const moveFolder = useScannerStore((s) => s.moveFolder);
@@ -455,8 +467,27 @@ export default function FileExplorerScreen() {
     [folders, activeFolderId, activeListType]
   );
 
-  const [viewingUnfiled, setViewingUnfiled] = useState(false);
+  const [viewingUnfiledByList, setViewingUnfiledByList] = useState<
+    Record<ParcelListType, boolean>
+  >({
+    normal: false,
+    refund: false,
+  });
+  const viewingUnfiled = viewingUnfiledByList[activeListType];
+  const setViewingUnfiled = useCallback(
+    (next: boolean) => {
+      setViewingUnfiledByList((prev) =>
+        prev[activeListType] === next ? prev : { ...prev, [activeListType]: next }
+      );
+    },
+    [activeListType]
+  );
   const isInsideDirectory = activeFolder !== null || viewingUnfiled;
+
+  const currentFolderKey = `${activeListType}::${activeFolder ? activeFolder.id : '__unfiled__'}`;
+  const folderParcels = useScannerStore((s) =>
+    isInsideDirectory ? s.parcelsByFolderKey[currentFolderKey] ?? EMPTY_PARCELS : EMPTY_PARCELS
+  );
 
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
@@ -464,6 +495,21 @@ export default function FileExplorerScreen() {
   const [selectedCourier, setSelectedCourier] = useState<CourierCode | 'ALL'>('ALL');
   const [copyMenuTarget, setCopyMenuTarget] = useState<'folder' | 'selected' | null>(null);
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
+
+  const isRootSearching = !isInsideDirectory && deferredSearch.trim().length > 0;
+  const rootSearchParcels = useScannerStore((s) =>
+    isRootSearching ? s.parcels : EMPTY_PARCELS
+  );
+
+  // Google Sheets / AppSheet sync state
+  const [sheetSyncConfig, setSheetSyncConfig] = useState<SheetSyncConfig>(
+    DEFAULT_SHEET_SYNC_CONFIG
+  );
+  const [folderSyncing, setFolderSyncing] = useState(false);
+
+  // Native-driver smooth fade when switching Scans <-> Refund
+  const tabFadeOpacity = useRef(new Animated.Value(1)).current;
+  const didMountTabFadeRef = useRef(false);
 
   // Folder modals
   const [folderModalMode, setFolderModalMode] = useState<'create' | 'manage' | null>(null);
@@ -518,17 +564,29 @@ export default function FileExplorerScreen() {
     toggledInGestureRef.current.clear();
   }, []);
 
-  // Load ONLY the opened folder's parcels (never load/render all rows at root!)
+  // Reload saved Sheet sync config when tab gains focus
   useEffect(() => {
     if (!isFocused) return;
-    if (activeFolder) {
-      void loadFolderParcels(activeListType, activeFolder.id);
-    } else if (viewingUnfiled) {
-      void loadFolderParcels(activeListType, null);
-    }
-  }, [isFocused, activeListType, activeFolder, viewingUnfiled, loadFolderParcels]);
+    void loadSheetSyncConfig().then((cfg) => {
+      setSheetSyncConfig(cfg);
+    });
+  }, [isFocused]);
 
-  // Reset transient states when switching listType or folder
+  // Smooth 110ms native-driver cross-fade on Scans <-> Refund switch
+  useEffect(() => {
+    if (!didMountTabFadeRef.current) {
+      didMountTabFadeRef.current = true;
+      return;
+    }
+    tabFadeOpacity.setValue(0.86);
+    Animated.timing(tabFadeOpacity, {
+      toValue: 1,
+      duration: 110,
+      useNativeDriver: true,
+    }).start();
+  }, [activeListType, tabFadeOpacity]);
+
+  // Single batched reset when switching listType or folder (no cascading post-switch effects)
   useEffect(() => {
     setSelectedCourier('ALL');
     setCopyMenuTarget(null);
@@ -542,11 +600,7 @@ export default function FileExplorerScreen() {
     if (activeFolder !== null && viewingUnfiled) {
       setViewingUnfiled(false);
     }
-  }, [activeFolder, viewingUnfiled]);
-
-  useEffect(() => {
-    setViewingUnfiled(false);
-  }, [activeListType]);
+  }, [activeFolder, viewingUnfiled, setViewingUnfiled]);
 
   // Hardware back: exit selection mode first, else go up one directory level
   useEffect(() => {
@@ -567,7 +621,16 @@ export default function FileExplorerScreen() {
       return false;
     });
     return () => sub.remove();
-  }, [isFocused, selectionMode, exitSelectionMode, viewingUnfiled, activeFolder, activeListType, setActiveFolder]);
+  }, [
+    isFocused,
+    selectionMode,
+    exitSelectionMode,
+    viewingUnfiled,
+    setViewingUnfiled,
+    activeFolder,
+    activeListType,
+    setActiveFolder,
+  ]);
 
   const listFolders = useMemo(
     () => folders.filter((f) => f.listType === activeListType),
@@ -595,52 +658,23 @@ export default function FileExplorerScreen() {
   );
 
   const unfiledCount = isRefundList ? unfiledRefundCount : unfiledNormalCount;
+  const totalListCount = useScannerStore((s) =>
+    s.activeListType === 'refund' ? s.refundCount : s.normalCount
+  );
 
+  // O(folders) root summary using pre-indexed store maps; only scans parcels during active root search.
   const rootSummary = useMemo(() => {
-    const todayKey = formatDateFolder(new Date().toISOString());
+    const todayKey = listStats.todayKey;
     const todayLabel = formatTodayLabel(todayKey);
     const q = deferredSearch.trim().toLowerCase();
     const hasSearch = q.length > 0;
 
-    let totalListCount = 0;
-    let todayCount = 0;
-    let listLatestIso: string | null = null;
-    const todayCourierCounts = new Map<CourierCode, number>();
-    const allCourierCounts = new Map<CourierCode, number>();
-    const directFolderLatest = new Map<string, string>();
-    const directFolderCouriers = new Map<string, Map<CourierCode, number>>();
     const searchMatchedParcels: ParcelRecord[] = [];
     const matchedFolderScopeIds = new Set<string>();
-
-    for (const p of parcels) {
-      if ((p.listType ?? 'normal') !== activeListType) continue;
-      const meta = getParcelDisplayMeta(p);
-      totalListCount += 1;
-
-      if (!listLatestIso || p.scannedAt > listLatestIso) {
-        listLatestIso = p.scannedAt;
-      }
-
-      allCourierCounts.set(p.courier, (allCourierCounts.get(p.courier) ?? 0) + 1);
-      if (meta.dateKey === todayKey) {
-        todayCount += 1;
-        todayCourierCounts.set(p.courier, (todayCourierCounts.get(p.courier) ?? 0) + 1);
-      }
-
-      if (p.folderId) {
-        const prevIso = directFolderLatest.get(p.folderId);
-        if (!prevIso || p.scannedAt > prevIso) {
-          directFolderLatest.set(p.folderId, p.scannedAt);
-        }
-        let cmap = directFolderCouriers.get(p.folderId);
-        if (!cmap) {
-          cmap = new Map<CourierCode, number>();
-          directFolderCouriers.set(p.folderId, cmap);
-        }
-        cmap.set(p.courier, (cmap.get(p.courier) ?? 0) + 1);
-      }
-
-      if (!isInsideDirectory && hasSearch) {
+    if (!isInsideDirectory && hasSearch) {
+      for (const p of rootSearchParcels) {
+        if ((p.listType ?? 'normal') !== activeListType) continue;
+        const meta = getParcelDisplayMeta(p);
         const matchesQuery =
           meta.trackingLower.includes(q) ||
           meta.skuLower.includes(q) ||
@@ -653,9 +687,10 @@ export default function FileExplorerScreen() {
       }
     }
 
-    const isTodayMix = todayCount > 0;
-    const mixSource = isTodayMix ? todayCourierCounts : allCourierCounts;
-    const courierMix = Array.from(mixSource.entries())
+    const isTodayMix = listStats.todayCount > 0;
+    const mixSource = isTodayMix ? listStats.todayCourierCounts : listStats.allCourierCounts;
+    const courierMix = (Object.entries(mixSource) as Array<[CourierCode, number | undefined]>)
+      .filter((entry): entry is [CourierCode, number] => (entry[1] ?? 0) > 0)
       .map(([courier, count]) => ({ courier, count }))
       .sort((a, b) => b.count - a.count);
 
@@ -674,13 +709,15 @@ export default function FileExplorerScreen() {
       const courierMap = new Map<CourierCode, number>();
 
       for (const fid of scopeIds) {
-        const iso = directFolderLatest.get(fid);
-        if (iso && (!latestIso || iso > latestIso)) {
-          latestIso = iso;
+        const fMeta = folderMetaById[fid];
+        if (!fMeta) continue;
+        if (fMeta.latestIso && (!latestIso || fMeta.latestIso > latestIso)) {
+          latestIso = fMeta.latestIso;
         }
-        const cmap = directFolderCouriers.get(fid);
-        if (cmap) {
-          for (const [c, cnt] of cmap.entries()) {
+        for (const [c, cnt] of Object.entries(fMeta.courierCounts) as Array<
+          [CourierCode, number | undefined]
+        >) {
+          if (cnt && cnt > 0) {
             courierMap.set(c, (courierMap.get(c) ?? 0) + cnt);
           }
         }
@@ -732,9 +769,9 @@ export default function FileExplorerScreen() {
 
     return {
       todayLabel,
-      todayCount,
+      todayCount: listStats.todayCount,
       totalListCount,
-      lastScanTime: listLatestIso ? formatTime12h(listLatestIso) : null,
+      lastScanTime: listStats.latestIso ? formatTime12h(listStats.latestIso) : null,
       activeBatchFolder,
       activeBatchName,
       courierMix,
@@ -743,7 +780,10 @@ export default function FileExplorerScreen() {
       searchMatchedParcels,
     };
   }, [
-    parcels,
+    listStats,
+    totalListCount,
+    folderMetaById,
+    rootSearchParcels,
     activeListType,
     deferredSearch,
     isInsideDirectory,
@@ -1265,12 +1305,107 @@ export default function FileExplorerScreen() {
     0
   );
 
+  const hasMasterEndpoint = classifySheetUrl(sheetSyncConfig.endpointUrl) === 'webhook';
+  const activeFolderResolvedTarget = useMemo(
+    () =>
+      activeFolder
+        ? resolveSheetTarget(sheetSyncConfig, activeListType, activeFolder.id)
+        : null,
+    [sheetSyncConfig, activeListType, activeFolder]
+  );
+  const canSyncActiveFolder = Boolean(
+    activeFolder &&
+      activeFolderResolvedTarget &&
+      classifySheetUrl(activeFolderResolvedTarget.endpointUrl) === 'webhook' &&
+      filteredParcels.length > 0
+  );
+
+  const handleSaveFolderSheetTarget = useCallback(
+    async (folderId: string, target: SheetTargetConfig | null) => {
+      const nextCfg = await setFolderSheetTarget(folderId, target);
+      setSheetSyncConfig(nextCfg);
+    },
+    []
+  );
+
+  const handleTestFolderSheetTarget = useCallback(
+    async (target: SheetTargetConfig) => {
+      const overrideUrl = target.spreadsheetUrl.trim();
+      const useOverrideAsWebhook =
+        overrideUrl.length > 0 && classifySheetUrl(overrideUrl) === 'webhook';
+      const endpoint = useOverrideAsWebhook ? overrideUrl : sheetSyncConfig.endpointUrl.trim();
+      const inspectTarget: SheetTargetConfig = useOverrideAsWebhook
+        ? { spreadsheetUrl: '', sheetName: target.sheetName.trim(), formatMode: target.formatMode }
+        : target;
+      return inspectSheetTarget(endpoint, inspectTarget);
+    },
+    [sheetSyncConfig.endpointUrl]
+  );
+
+  const handleSyncFolderParcels = useCallback(
+    async (folderId: string, targetOverride?: SheetTargetConfig) => {
+      if (folderSyncing) return;
+      const folderObj = folders.find((f) => f.id === folderId) ?? null;
+      if (!folderObj) return;
+
+      const latestCfg = await loadSheetSyncConfig();
+      const effectiveCfg: SheetSyncConfig = targetOverride
+        ? {
+            ...latestCfg,
+            folderTargets: {
+              ...latestCfg.folderTargets,
+              [folderId]: targetOverride,
+            },
+          }
+        : latestCfg;
+      const resolved = resolveSheetTarget(effectiveCfg, folderObj.listType, folderId);
+      if (classifySheetUrl(resolved.endpointUrl) !== 'webhook') {
+        Alert.alert(
+          'Master Endpoint needed',
+          'Set your deployed Apps Script /exec URL in Settings → Google Sheets & Sync first.'
+        );
+        return;
+      }
+
+      const folderKey = `${folderObj.listType}::${folderId}`;
+      const items = useScannerStore.getState().parcelsByFolderKey[folderKey] ?? EMPTY_PARCELS;
+      if (items.length === 0) {
+        Alert.alert('Nothing to sync', `"${folderObj.name}" has no scans yet.`);
+        return;
+      }
+
+      setFolderSyncing(true);
+      try {
+        const res = await syncParcelsToSheet(resolved.endpointUrl, items, resolved.target);
+        setSheetSyncConfig(await loadSheetSyncConfig());
+        if (res.ok) {
+          const parts: string[] = [];
+          if ((res.added ?? 0) > 0) parts.push(`+${res.added} added`);
+          if ((res.skuFilled ?? 0) > 0) parts.push(`${res.skuFilled} SKU filled`);
+          if ((res.skipped ?? 0) > 0) parts.push(`${res.skipped} skipped`);
+          useNotificationStore.getState().notify({
+            type: 'sync',
+            title: `Synced ${res.sheetName ?? folderObj.name}`,
+            subtitle: parts.length > 0 ? parts.join(' · ') : 'Already up to date',
+            badge: 'SHEET',
+          });
+        } else {
+          Alert.alert('Sheet Sync Failed', res.error ?? 'Check your Apps Script URL and Sheet access.');
+        }
+      } finally {
+        setFolderSyncing(false);
+      }
+    },
+    [folderSyncing, folders]
+  );
+
   return (
     <SafeAreaView
       edges={['top']}
       style={{ flex: 1, backgroundColor: isRefundList ? '#EFF6FF' : '#F8FAFC' }}
     >
       <StatusBar style="dark" />
+      <Animated.View style={{ flex: 1, opacity: tabFadeOpacity }}>
 
       {/* Sticky Top Header */}
       {!isInsideDirectory ? (
@@ -1600,6 +1735,30 @@ export default function FileExplorerScreen() {
 
           {activeFolder ? (
             <View className="flex-row items-center gap-1 shrink-0">
+              {canSyncActiveFolder ? (
+                <Pressable
+                  onPress={() => void handleSyncFolderParcels(activeFolder.id)}
+                  disabled={folderSyncing}
+                  style={{
+                    backgroundColor: '#FFFFFF',
+                    borderColor: isRefundList ? '#93C5FD' : '#6EE7B7',
+                    borderWidth: 1,
+                  }}
+                  className="flex-row items-center gap-1 px-2 py-1 rounded-full active:opacity-80"
+                >
+                  <MaterialIcons
+                    name="cloud-upload"
+                    size={13}
+                    color={isRefundList ? '#1D4ED8' : '#006C49'}
+                  />
+                  <Text
+                    style={{ color: isRefundList ? '#1D4ED8' : '#006C49' }}
+                    className="font-semibold text-[11px]"
+                  >
+                    {folderSyncing ? '...' : 'Sync'}
+                  </Text>
+                </Pressable>
+              ) : null}
               <Pressable
                 onPress={() => router.navigate('/(tabs)/scanner')}
                 style={{ backgroundColor: accentColor }}
@@ -1840,8 +1999,9 @@ export default function FileExplorerScreen() {
                 scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
               }}
               scrollEventThrottle={16}
-              initialNumToRender={34}
-              maxToRenderPerBatch={18}
+              initialNumToRender={16}
+              maxToRenderPerBatch={10}
+              updateCellsBatchingPeriod={24}
               windowSize={5}
               removeClippedSubviews={false}
               contentContainerStyle={
@@ -1902,6 +2062,7 @@ export default function FileExplorerScreen() {
           </View>
         </View>
       )}
+      </Animated.View>
 
       {/* Floating Circular (+) Button — Creates Subfolder inside current Folder */}
       {isInsideDirectory && !selectionMode && !viewingUnfiled ? (
@@ -1951,6 +2112,10 @@ export default function FileExplorerScreen() {
         folder={managedFolder}
         parentPath={currentPathString}
         folderCounts={treeStats.totalCounts}
+        sheetTarget={
+          managedFolder ? sheetSyncConfig.folderTargets[managedFolder.id] ?? null : null
+        }
+        hasMasterEndpoint={hasMasterEndpoint}
         onClose={() => {
           setFolderModalMode(null);
           setManagedFolder(null);
@@ -1973,6 +2138,9 @@ export default function FileExplorerScreen() {
         }}
         onRename={renameFolder}
         onToggleAnyCourier={toggleFolderAnyCourier}
+        onSaveSheetTarget={handleSaveFolderSheetTarget}
+        onTestSheetTarget={handleTestFolderSheetTarget}
+        onSyncFolderNow={handleSyncFolderParcels}
         onRequestMove={(folder) => setMovingFolder(folder)}
         onDelete={(id) => {
           setFolderModalMode(null);

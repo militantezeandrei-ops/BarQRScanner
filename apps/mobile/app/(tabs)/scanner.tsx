@@ -185,6 +185,7 @@ export default function LiveScannerScreen() {
   const boxScale = useRef(new Animated.Value(0.4)).current;
   const boxOpacity = useRef(new Animated.Value(0)).current;
   const boxShakeX = useRef(new Animated.Value(0)).current;
+  const cameraPreviewOpacity = useRef(new Animated.Value(0)).current;
   const activeBoxAnimRef = useRef<Animated.CompositeAnimation | null>(null);
 
   // Refs avoid stale closures inside VisionCamera's native onCodeScanned callback
@@ -405,6 +406,7 @@ export default function LiveScannerScreen() {
       cameraWatchdogTimerRef.current = null;
     }
     cameraStartedRef.current = false;
+    cameraPreviewOpacity.setValue(0);
     isProcessingRef.current = false;
     isCapturingPhotoRef.current = false;
     setIsCapturingPhoto(false);
@@ -417,7 +419,7 @@ export default function LiveScannerScreen() {
       setCameraSessionKey((k) => k + 1);
       setCameraMounted(true);
     }, 120);
-  }, [resetScannerRuntimeGuards]);
+  }, [resetScannerRuntimeGuards, cameraPreviewOpacity]);
 
   useEffect(() => {
     if (focusCameraTimerRef.current) {
@@ -431,6 +433,7 @@ export default function LiveScannerScreen() {
 
     if (!shouldRunCamera) {
       cameraStartedRef.current = false;
+      cameraPreviewOpacity.setValue(0);
       isProcessingRef.current = false;
       isCapturingPhotoRef.current = false;
       setIsCapturingPhoto(false);
@@ -440,6 +443,7 @@ export default function LiveScannerScreen() {
 
     cameraRecoveryCountRef.current = 0;
     cameraStartedRef.current = false;
+    cameraPreviewOpacity.setValue(0);
     isProcessingRef.current = false;
     isCapturingPhotoRef.current = false;
     setIsCapturingPhoto(false);
@@ -457,7 +461,7 @@ export default function LiveScannerScreen() {
         focusCameraTimerRef.current = null;
       }
     };
-  }, [shouldRunCamera, resetScannerRuntimeGuards]);
+  }, [shouldRunCamera, resetScannerRuntimeGuards, cameraPreviewOpacity]);
 
   useEffect(() => {
     if (!cameraMounted || !shouldRunCamera) {
@@ -1016,39 +1020,52 @@ export default function LiveScannerScreen() {
       >
         {hasPermission && device ? (
           cameraMounted ? (
-            <Camera
-              key={cameraSessionKey}
-              ref={cameraRef}
-              style={{ flex: 1 }}
-              device={device}
-              format={cameraFormat}
-              photoQualityBalance="speed"
-              androidPreviewViewType="texture-view"
-              isActive={isFocused && isAppActive}
-              photo={true}
-              torch={torchEnabled && device.hasTorch ? 'on' : 'off'}
-              zoom={cameraZoom}
-              codeScanner={codeScanner}
-              onStarted={() => {
-                cameraStartedRef.current = true;
-                cameraRecoveryCountRef.current = 0;
-                if (cameraWatchdogTimerRef.current) {
-                  clearTimeout(cameraWatchdogTimerRef.current);
-                  cameraWatchdogTimerRef.current = null;
-                }
-              }}
-              onPreviewStarted={() => {
-                cameraStartedRef.current = true;
-                if (cameraWatchdogTimerRef.current) {
-                  clearTimeout(cameraWatchdogTimerRef.current);
-                  cameraWatchdogTimerRef.current = null;
-                }
-              }}
-              onStopped={() => {
-                cameraStartedRef.current = false;
-              }}
-              onError={handleCameraError}
-            />
+            <Animated.View style={{ flex: 1, opacity: cameraPreviewOpacity }}>
+              <Camera
+                key={cameraSessionKey}
+                ref={cameraRef}
+                style={{ flex: 1 }}
+                device={device}
+                format={cameraFormat}
+                photoQualityBalance="speed"
+                androidPreviewViewType="texture-view"
+                isActive={isFocused && isAppActive}
+                photo={true}
+                torch={torchEnabled && device.hasTorch ? 'on' : 'off'}
+                zoom={cameraZoom}
+                codeScanner={codeScanner}
+                onStarted={() => {
+                  cameraStartedRef.current = true;
+                  cameraRecoveryCountRef.current = 0;
+                  if (cameraWatchdogTimerRef.current) {
+                    clearTimeout(cameraWatchdogTimerRef.current);
+                    cameraWatchdogTimerRef.current = null;
+                  }
+                  Animated.timing(cameraPreviewOpacity, {
+                    toValue: 1,
+                    duration: 110,
+                    useNativeDriver: true,
+                  }).start();
+                }}
+                onPreviewStarted={() => {
+                  cameraStartedRef.current = true;
+                  if (cameraWatchdogTimerRef.current) {
+                    clearTimeout(cameraWatchdogTimerRef.current);
+                    cameraWatchdogTimerRef.current = null;
+                  }
+                  Animated.timing(cameraPreviewOpacity, {
+                    toValue: 1,
+                    duration: 110,
+                    useNativeDriver: true,
+                  }).start();
+                }}
+                onStopped={() => {
+                  cameraStartedRef.current = false;
+                  cameraPreviewOpacity.setValue(0);
+                }}
+                onError={handleCameraError}
+              />
+            </Animated.View>
           ) : (
             <View className="flex-1 bg-dark-surface" />
           )

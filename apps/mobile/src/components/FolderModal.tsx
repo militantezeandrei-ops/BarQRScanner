@@ -14,6 +14,12 @@ import {
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { FolderRecord, ParcelListType } from '@scantrack/shared';
+import {
+  DEFAULT_SHEET_TARGET,
+  SheetInspectResult,
+  SheetSyncFormatMode,
+  SheetTargetConfig,
+} from '../lib/sheetSync';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface FolderModalProps {
@@ -26,15 +32,26 @@ interface FolderModalProps {
   activeFolderId?: string | null;
   folderCounts?: Record<string, number>;
   showQuickSelect?: boolean;
+  sheetTarget?: SheetTargetConfig | null;
+  hasMasterEndpoint?: boolean;
   onClose: () => void;
   onCreate?: (name: string, anyCourier: boolean) => Promise<FolderRecord>;
   onCreateAndScan?: (name: string, anyCourier: boolean) => Promise<FolderRecord>;
   onSelectFolder?: (folderId: string | null) => void;
   onRename?: (id: string, nextName: string) => Promise<void>;
   onToggleAnyCourier?: (id: string) => Promise<void>;
+  onSaveSheetTarget?: (folderId: string, target: SheetTargetConfig | null) => Promise<void>;
+  onTestSheetTarget?: (target: SheetTargetConfig) => Promise<SheetInspectResult>;
+  onSyncFolderNow?: (folderId: string, target: SheetTargetConfig) => Promise<void>;
   onRequestMove?: (folder: FolderRecord) => void;
   onDelete?: (id: string) => void | Promise<void>;
 }
+
+const SHEET_FORMAT_OPTIONS: Array<{ value: SheetSyncFormatMode; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'courier_columns', label: '9-Col Matrix' },
+  { value: 'tracking_sku', label: 'Track + SKU' },
+];
 
 export function FolderModal({
   visible,
@@ -46,18 +63,29 @@ export function FolderModal({
   activeFolderId = null,
   folderCounts = {},
   showQuickSelect = false,
+  sheetTarget = null,
+  hasMasterEndpoint = false,
   onClose,
   onCreate,
   onCreateAndScan,
   onSelectFolder,
   onRename,
   onToggleAnyCourier,
+  onSaveSheetTarget,
+  onTestSheetTarget,
+  onSyncFolderNow,
   onRequestMove,
   onDelete,
 }: FolderModalProps) {
   const [rendered, setRendered] = useState(visible);
   const [nameInput, setNameInput] = useState('');
   const [anyCourier, setAnyCourier] = useState(true);
+  const [sheetUrlInput, setSheetUrlInput] = useState('');
+  const [sheetTabInput, setSheetTabInput] = useState('');
+  const [sheetFormat, setSheetFormat] = useState<SheetSyncFormatMode>('auto');
+  const [testingSheet, setTestingSheet] = useState(false);
+  const [syncingSheet, setSyncingSheet] = useState(false);
+  const [sheetStatus, setSheetStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -77,10 +105,19 @@ export function FolderModal({
       if (mode === 'manage' && folder) {
         setNameInput(folder.name);
         setAnyCourier(folder.anyCourier);
+        setSheetUrlInput(sheetTarget?.spreadsheetUrl ?? '');
+        setSheetTabInput(sheetTarget?.sheetName ?? '');
+        setSheetFormat(sheetTarget?.formatMode ?? 'auto');
       } else {
         setNameInput('');
         setAnyCourier(true);
+        setSheetUrlInput('');
+        setSheetTabInput('');
+        setSheetFormat('auto');
       }
+      setSheetStatus(null);
+      setTestingSheet(false);
+      setSyncingSheet(false);
       setError(null);
       setSubmitting(false);
 
@@ -132,7 +169,7 @@ export function FolderModal({
         }
       });
     }
-  }, [visible, rendered, mode, folder, backdropOpacity, cardScale, cardTranslateY]);
+  }, [visible, rendered, mode, folder, sheetTarget, backdropOpacity, cardScale, cardTranslateY]);
 
   useEffect(() => {
     if (!visible) return;
@@ -146,6 +183,12 @@ export function FolderModal({
   }, [visible, submitting, onClose]);
 
   if (!rendered) return null;
+
+  const buildDraftTarget = (): SheetTargetConfig => ({
+    spreadsheetUrl: sheetUrlInput.trim(),
+    sheetName: sheetTabInput.trim(),
+    formatMode: sheetFormat,
+  });
 
   const handleCreate = async (openScanner: boolean) => {
     if (submitting || (!onCreate && !onCreateAndScan)) return;
@@ -170,22 +213,88 @@ export function FolderModal({
     }
   };
 
-  const handleSaveName = async () => {
-    if (submitting || !folder || !onRename) return;
+  const handleSave = async () => {
+    if (submitting || !folder) return;
     const trimmed = nameInput.trim();
     if (!trimmed) {
       setError('Enter a folder name.');
       return;
     }
+    const cleanUrl = sheetUrlInput.trim();
+    if (cleanUrl && !/^https?:\/\//i.test(cleanUrl)) {
+      setError('Sheet link must start with https://');
+      return;
+    }
     setError(null);
     setSubmitting(true);
     try {
-      await onRename(folder.id, trimmed);
+      if (onRename && trimmed !== folder.name) {
+        await onRename(folder.id, trimmed);
+      }
+      if (onSaveSheetTarget) {
+        const draft = buildDraftTarget();
+        const isEmpty =
+          !draft.spreadsheetUrl && !draft.sheetName && draft.formatMode === DEFAULT_SHEET_TARGET.formatMode;
+        await onSaveSheetTarget(folder.id, isEmpty ? null : draft);
+      }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to rename folder.');
+      setError(err instanceof Error ? err.message : 'Unable to save folder settings.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleTestSheet = async () => {
+    if (!onTestSheetTarget || testingSheet) return;
+    const draft = buildDraftTarget();
+    if (draft.spreadsheetUrl && !/^https?:\/\//i.test(draft.spreadsheetUrl)) {
+      setSheetStatus({ ok: false, text: 'Sheet link must start with https://' });
+      return;
+    }
+    setTestingSheet(true);
+    setSheetStatus(null);
+    try {
+      const res = await onTestSheetTarget(draft);
+      if (!res.ok) {
+        setSheetStatus({ ok: false, text: res.error ?? 'Connection failed.' });
+      } else if (res.detectedMode === 'empty') {
+        setSheetStatus({
+          ok: true,
+          text: `Tab "${res.sheetName ?? 'Sheet1'}" is empty (headers auto-create on sync)`,
+        });
+      } else if (res.detectedMode === 'courier_columns') {
+        setSheetStatus({
+          ok: true,
+          text: `Tab "${res.sheetName ?? 'Sheet'}" · 9-Col (${res.matchedCouriers?.length ?? 0}/9 couriers, Row ${res.headerRow ?? 1})`,
+        });
+      } else {
+        setSheetStatus({
+          ok: true,
+          text: `Tab "${res.sheetName ?? 'Sheet'}" · Track col ${res.matchedColumns?.trackingCol || '?'}, SKU col ${res.matchedColumns?.skuCol || 'none'}`,
+        });
+      }
+    } finally {
+      setTestingSheet(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    if (!folder || !onSyncFolderNow || syncingSheet) return;
+    const draft = buildDraftTarget();
+    if (draft.spreadsheetUrl && !/^https?:\/\//i.test(draft.spreadsheetUrl)) {
+      setSheetStatus({ ok: false, text: 'Sheet link must start with https://' });
+      return;
+    }
+    setSyncingSheet(true);
+    try {
+      if (onSaveSheetTarget) {
+        const isEmpty = !draft.spreadsheetUrl && !draft.sheetName && draft.formatMode === 'auto';
+        await onSaveSheetTarget(folder.id, isEmpty ? null : draft);
+      }
+      await onSyncFolderNow(folder.id, draft);
+    } finally {
+      setSyncingSheet(false);
     }
   };
 
@@ -213,6 +322,7 @@ export function FolderModal({
   };
 
   const listLabel = isRefund ? 'Refund/Cancel' : 'Scans';
+  const showSheetSyncSection = mode === 'manage' && Boolean(folder) && Boolean(onSaveSheetTarget);
 
   return (
     <View style={styles.backdrop} pointerEvents={visible ? 'auto' : 'none'}>
@@ -285,232 +395,390 @@ export function FolderModal({
             </Pressable>
           </View>
 
-          {/* Name Input */}
-          <View style={styles.fieldGroup}>
-            <Text style={styles.label}>FOLDER NAME</Text>
-            <TextInput
-              value={nameInput}
-              onChangeText={(text) => {
-                setNameInput(text);
-                if (error) setError(null);
-              }}
-              placeholder={isRefund ? 'e.g. Refund Bin A, RTS Dec 21' : 'e.g. Morning Batch, Drop Box'}
-              placeholderTextColor="#94A3B8"
-              maxLength={40}
-              autoFocus={mode === 'create'}
-              returnKeyType="done"
-              onSubmitEditing={() => {
-                if (mode === 'create') {
-                  void handleCreate(false);
-                } else {
-                  void handleSaveName();
-                }
-              }}
-              style={styles.input}
-            />
-          </View>
-
-          {/* Any Courier Toggle */}
-          <View style={styles.toggleBox}>
-            <View style={styles.toggleTextCol}>
-              <Text style={styles.toggleTitle}>Accept Any Courier (Rapid Scan)</Text>
-              <Text style={styles.toggleDesc}>
-                Keeps all couriers inside this folder without auto-sorting or wrong-courier alerts.
-              </Text>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.scrollBody}
+          >
+            {/* Name Input */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>FOLDER NAME</Text>
+              <TextInput
+                value={nameInput}
+                onChangeText={(text) => {
+                  setNameInput(text);
+                  if (error) setError(null);
+                }}
+                placeholder={isRefund ? 'e.g. Refund Bin A, RTS Dec 21' : 'e.g. Morning Batch, Drop Box'}
+                placeholderTextColor="#94A3B8"
+                maxLength={40}
+                autoFocus={mode === 'create'}
+                returnKeyType="done"
+                onSubmitEditing={() => {
+                  if (mode === 'create') {
+                    void handleCreate(false);
+                  } else {
+                    void handleSave();
+                  }
+                }}
+                style={styles.input}
+              />
             </View>
-            <ToggleSwitch
-              value={anyCourier}
-              accessibilityLabel="Accept any courier rapid scan"
-              onValueChange={() => {
-                if (submitting) return;
-                if (mode === 'manage') {
-                  void handleToggleManagedAnyCourier();
-                } else {
-                  setAnyCourier((prev) => !prev);
-                }
-              }}
-            />
-          </View>
 
-          {error ? (
-            <View style={styles.errorBox}>
-              <MaterialIcons name="error-outline" size={16} color="#DC2626" />
-              <Text style={styles.errorText}>{error}</Text>
+            {/* Any Courier Toggle */}
+            <View style={styles.toggleBox}>
+              <View style={styles.toggleTextCol}>
+                <Text style={styles.toggleTitle}>Accept Any Courier (Rapid Scan)</Text>
+                <Text style={styles.toggleDesc}>
+                  Keeps all couriers inside this folder without auto-sorting or wrong-courier alerts.
+                </Text>
+              </View>
+              <ToggleSwitch
+                value={anyCourier}
+                accessibilityLabel="Accept any courier rapid scan"
+                onValueChange={() => {
+                  if (submitting) return;
+                  if (mode === 'manage') {
+                    void handleToggleManagedAnyCourier();
+                  } else {
+                    setAnyCourier((prev) => !prev);
+                  }
+                }}
+              />
             </View>
-          ) : null}
 
-          {/* Action Buttons */}
-          {mode === 'create' ? (
-            <View style={styles.actionRow}>
-              <Pressable
-                onPress={() => void handleCreate(false)}
-                disabled={submitting}
+            {/* Per-Folder Google Sheet Sync */}
+            {showSheetSyncSection ? (
+              <View
                 style={[
-                  styles.secondaryActionBtn,
-                  !onCreateAndScan && { backgroundColor: accentBg, borderColor: accentBg },
+                  styles.sheetBox,
+                  {
+                    backgroundColor: isRefund ? '#EFF6FF' : '#F8FAFC',
+                    borderColor: isRefund ? '#BFDBFE' : '#CBD5E1',
+                  },
                 ]}
               >
-                {submitting ? (
-                  <ActivityIndicator
-                    size="small"
-                    color={!onCreateAndScan ? accentText : '#0F172A'}
+                <View style={styles.sheetHeaderRow}>
+                  <MaterialIcons
+                    name="table-chart"
+                    size={15}
+                    color={isRefund ? '#1D4ED8' : '#006C49'}
                   />
-                ) : (
                   <Text
                     style={[
-                      styles.secondaryActionText,
-                      !onCreateAndScan && { color: accentText },
+                      styles.sheetTitle,
+                      { color: isRefund ? '#0F294D' : '#0F172A' },
                     ]}
                   >
-                    Create
+                    Google Sheet Sync (This Folder)
                   </Text>
-                )}
-              </Pressable>
+                </View>
 
-              {onCreateAndScan ? (
-                <Pressable
-                  onPress={() => void handleCreate(true)}
-                  disabled={submitting}
-                  style={[styles.primaryActionBtn, { backgroundColor: accentBg }]}
-                >
-                  <MaterialIcons name="qr-code-scanner" size={16} color={accentText} />
-                  <Text style={[styles.primaryActionText, { color: accentText }]}>
-                    Create &amp; Scan
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-          ) : (
-            <View style={styles.manageActionsCol}>
-              <View style={styles.actionRow}>
-                <Pressable
-                  onPress={() => {
-                    if (!submitting) onClose();
-                  }}
-                  style={styles.secondaryActionBtn}
-                >
-                  <Text style={styles.secondaryActionText}>Cancel</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => void handleSaveName()}
-                  disabled={submitting}
-                  style={[styles.primaryActionBtn, { backgroundColor: accentBg }]}
-                >
-                  {submitting ? (
-                    <ActivityIndicator size="small" color={accentText} />
-                  ) : (
-                    <>
-                      <MaterialIcons name="check" size={16} color={accentText} />
-                      <Text style={[styles.primaryActionText, { color: accentText }]}>
-                        Save Name
-                      </Text>
-                    </>
-                  )}
-                </Pressable>
-              </View>
+                <Text style={styles.sheetHint}>
+                  {hasMasterEndpoint
+                    ? 'Optional override — append-only, never overwrites existing data. Leave blank to use default.'
+                    : 'Set your Master Apps Script /exec URL in Settings → Google Sheets & Sync first.'}
+                </Text>
 
-              {onRequestMove && folder ? (
-                <Pressable
-                  onPress={() => {
-                    const target = folder;
-                    onClose();
-                    onRequestMove(target);
-                  }}
-                  disabled={submitting}
-                  style={styles.moveBtn}
-                >
-                  <MaterialIcons name="drive-file-move" size={16} color="#0F172A" />
-                  <Text style={styles.moveBtnText}>Move Folder</Text>
-                </Pressable>
-              ) : null}
+                <TextInput
+                  value={sheetUrlInput}
+                  onChangeText={setSheetUrlInput}
+                  placeholder="Paste daily Google Sheet link (#gid=...)"
+                  placeholderTextColor="#94A3B8"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  style={styles.sheetInput}
+                />
 
-              {onDelete ? (
-                <Pressable
-                  onPress={() => void handleDelete()}
-                  disabled={submitting}
-                  style={styles.deleteBtn}
-                >
-                  <MaterialIcons name="delete-outline" size={16} color="#DC2626" />
-                  <Text style={styles.deleteBtnText}>Delete Folder...</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          )}
+                <TextInput
+                  value={sheetTabInput}
+                  onChangeText={setSheetTabInput}
+                  placeholder="Tab name (optional, e.g. Dec 26)"
+                  placeholderTextColor="#94A3B8"
+                  autoCorrect={false}
+                  style={styles.sheetInput}
+                />
 
-          {/* Optional Quick-Select Existing Folders (for Scanner) */}
-          {showQuickSelect && mode === 'create' && onSelectFolder ? (
-            <View style={styles.quickSelectSection}>
-              <Text style={styles.label}>
-                {existingFolders.length > 0
-                  ? `SWITCH ${listLabel.toUpperCase()} FOLDER`
-                  : 'NO FOLDERS YET'}
-              </Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.quickChipRow}
-              >
-                <Pressable
-                  onPress={() => {
-                    onSelectFolder(null);
-                    onClose();
-                  }}
-                  style={[
-                    styles.quickChip,
-                    activeFolderId === null
-                      ? styles.quickChipSelectedDark
-                      : styles.quickChipUnselected,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.quickChipText,
-                      activeFolderId === null
-                        ? styles.quickChipTextLight
-                        : styles.quickChipTextDark,
-                    ]}
-                  >
-                    None (Courier Wheel)
-                  </Text>
-                </Pressable>
-
-                {existingFolders.map((item) => {
-                  const selected = activeFolderId === item.id;
-                  const count = folderCounts[item.id] ?? 0;
-                  return (
-                    <Pressable
-                      key={item.id}
-                      onPress={() => {
-                        onSelectFolder(item.id);
-                        onClose();
-                      }}
-                      style={[
-                        styles.quickChip,
-                        selected
-                          ? { backgroundColor: accentBg, borderColor: accentBg }
-                          : styles.quickChipUnselected,
-                      ]}
-                    >
-                      <MaterialIcons
-                        name="folder"
-                        size={14}
-                        color={selected ? accentText : isRefund ? '#1E3A8A' : '#006C49'}
-                      />
-                      <Text
-                        numberOfLines={1}
+                <View style={styles.formatPillRow}>
+                  {SHEET_FORMAT_OPTIONS.map((opt) => {
+                    const active = sheetFormat === opt.value;
+                    const activeFill = isRefund ? '#1D4ED8' : '#006C49';
+                    return (
+                      <Pressable
+                        key={opt.value}
+                        onPress={() => setSheetFormat(opt.value)}
                         style={[
-                          styles.quickChipText,
-                          selected ? { color: accentText } : styles.quickChipTextDark,
+                          styles.formatPill,
+                          active
+                            ? { backgroundColor: activeFill, borderColor: activeFill }
+                            : styles.formatPillIdle,
                         ]}
                       >
-                        {count > 0 ? `${item.name} ${count}` : item.name}
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.formatPillText,
+                            active ? styles.formatPillTextActive : styles.formatPillTextIdle,
+                          ]}
+                        >
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <View style={styles.sheetBtnRow}>
+                  {onTestSheetTarget ? (
+                    <Pressable
+                      onPress={() => void handleTestSheet()}
+                      disabled={testingSheet}
+                      style={styles.sheetTestBtn}
+                    >
+                      {testingSheet ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={isRefund ? '#1D4ED8' : '#006C49'}
+                        />
+                      ) : (
+                        <MaterialIcons
+                          name="fact-check"
+                          size={14}
+                          color={isRefund ? '#1D4ED8' : '#006C49'}
+                        />
+                      )}
+                      <Text
+                        style={[
+                          styles.sheetTestBtnText,
+                          { color: isRefund ? '#1D4ED8' : '#006C49' },
+                        ]}
+                      >
+                        Test &amp; Detect
                       </Text>
                     </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          ) : null}
+                  ) : null}
+
+                  {onSyncFolderNow ? (
+                    <Pressable
+                      onPress={() => void handleSyncNow()}
+                      disabled={syncingSheet}
+                      style={[
+                        styles.sheetSyncBtn,
+                        { backgroundColor: isRefund ? '#1D4ED8' : '#006C49' },
+                      ]}
+                    >
+                      {syncingSheet ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <MaterialIcons name="cloud-upload" size={14} color="#FFFFFF" />
+                      )}
+                      <Text style={styles.sheetSyncBtnText}>Sync Folder</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {sheetStatus ? (
+                  <View
+                    style={[
+                      styles.sheetStatusBox,
+                      sheetStatus.ok ? styles.sheetStatusOk : styles.sheetStatusErr,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sheetStatusText,
+                        { color: sheetStatus.ok ? '#065F46' : '#991B1B' },
+                      ]}
+                    >
+                      {sheetStatus.ok ? '✓ ' : '✕ '}
+                      {sheetStatus.text}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+
+            {error ? (
+              <View style={styles.errorBox}>
+                <MaterialIcons name="error-outline" size={16} color="#DC2626" />
+                <Text style={styles.errorText}>{error}</Text>
+              </View>
+            ) : null}
+
+            {/* Action Buttons */}
+            {mode === 'create' ? (
+              <View style={styles.actionRow}>
+                <Pressable
+                  onPress={() => void handleCreate(false)}
+                  disabled={submitting}
+                  style={[
+                    styles.secondaryActionBtn,
+                    !onCreateAndScan && { backgroundColor: accentBg, borderColor: accentBg },
+                  ]}
+                >
+                  {submitting ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={!onCreateAndScan ? accentText : '#0F172A'}
+                    />
+                  ) : (
+                    <Text
+                      style={[
+                        styles.secondaryActionText,
+                        !onCreateAndScan && { color: accentText },
+                      ]}
+                    >
+                      Create
+                    </Text>
+                  )}
+                </Pressable>
+
+                {onCreateAndScan ? (
+                  <Pressable
+                    onPress={() => void handleCreate(true)}
+                    disabled={submitting}
+                    style={[styles.primaryActionBtn, { backgroundColor: accentBg }]}
+                  >
+                    <MaterialIcons name="qr-code-scanner" size={16} color={accentText} />
+                    <Text style={[styles.primaryActionText, { color: accentText }]}>
+                      Create &amp; Scan
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : (
+              <View style={styles.manageActionsCol}>
+                <View style={styles.actionRow}>
+                  <Pressable
+                    onPress={() => {
+                      if (!submitting) onClose();
+                    }}
+                    style={styles.secondaryActionBtn}
+                  >
+                    <Text style={styles.secondaryActionText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void handleSave()}
+                    disabled={submitting}
+                    style={[styles.primaryActionBtn, { backgroundColor: accentBg }]}
+                  >
+                    {submitting ? (
+                      <ActivityIndicator size="small" color={accentText} />
+                    ) : (
+                      <>
+                        <MaterialIcons name="check" size={16} color={accentText} />
+                        <Text style={[styles.primaryActionText, { color: accentText }]}>
+                          Save
+                        </Text>
+                      </>
+                    )}
+                  </Pressable>
+                </View>
+
+                {onRequestMove && folder ? (
+                  <Pressable
+                    onPress={() => {
+                      const target = folder;
+                      onClose();
+                      onRequestMove(target);
+                    }}
+                    disabled={submitting}
+                    style={styles.moveBtn}
+                  >
+                    <MaterialIcons name="drive-file-move" size={16} color="#0F172A" />
+                    <Text style={styles.moveBtnText}>Move Folder</Text>
+                  </Pressable>
+                ) : null}
+
+                {onDelete ? (
+                  <Pressable
+                    onPress={() => void handleDelete()}
+                    disabled={submitting}
+                    style={styles.deleteBtn}
+                  >
+                    <MaterialIcons name="delete-outline" size={16} color="#DC2626" />
+                    <Text style={styles.deleteBtnText}>Delete Folder...</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            )}
+
+            {/* Optional Quick-Select Existing Folders (for Scanner) */}
+            {showQuickSelect && mode === 'create' && onSelectFolder ? (
+              <View style={styles.quickSelectSection}>
+                <Text style={styles.label}>
+                  {existingFolders.length > 0
+                    ? `SWITCH ${listLabel.toUpperCase()} FOLDER`
+                    : 'NO FOLDERS YET'}
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.quickChipRow}
+                >
+                  <Pressable
+                    onPress={() => {
+                      onSelectFolder(null);
+                      onClose();
+                    }}
+                    style={[
+                      styles.quickChip,
+                      activeFolderId === null
+                        ? styles.quickChipSelectedDark
+                        : styles.quickChipUnselected,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.quickChipText,
+                        activeFolderId === null
+                          ? styles.quickChipTextLight
+                          : styles.quickChipTextDark,
+                      ]}
+                    >
+                      None (Courier Wheel)
+                    </Text>
+                  </Pressable>
+
+                  {existingFolders.map((item) => {
+                    const selected = activeFolderId === item.id;
+                    const count = folderCounts[item.id] ?? 0;
+                    return (
+                      <Pressable
+                        key={item.id}
+                        onPress={() => {
+                          onSelectFolder(item.id);
+                          onClose();
+                        }}
+                        style={[
+                          styles.quickChip,
+                          selected
+                            ? { backgroundColor: accentBg, borderColor: accentBg }
+                            : styles.quickChipUnselected,
+                        ]}
+                      >
+                        <MaterialIcons
+                          name="folder"
+                          size={14}
+                          color={selected ? accentText : isRefund ? '#1E3A8A' : '#006C49'}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.quickChipText,
+                            selected ? { color: accentText } : styles.quickChipTextDark,
+                          ]}
+                        >
+                          {count > 0 ? `${item.name} ${count}` : item.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
+          </ScrollView>
         </Animated.View>
       </KeyboardAvoidingView>
     </View>
@@ -539,12 +807,14 @@ const styles = StyleSheet.create({
   keyboardWrap: {
     width: '100%',
     maxWidth: 380,
+    maxHeight: '88%',
   },
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
     padding: 16,
-    gap: 14,
+    gap: 12,
+    maxHeight: '100%',
     borderWidth: 1,
     borderColor: '#E2E8F0',
     shadowColor: '#000000',
@@ -552,6 +822,10 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.25,
     shadowRadius: 24,
     elevation: 20,
+  },
+  scrollBody: {
+    gap: 12,
+    paddingBottom: 2,
   },
   headerRow: {
     flexDirection: 'row',
@@ -613,7 +887,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    fontFamily: 'Inter_500Medium',
+    fontFamily: 'Inter_400Regular',
     fontSize: 14,
     color: '#0F172A',
   },
@@ -645,6 +919,118 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     color: '#64748B',
   },
+  sheetBox: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 11,
+    gap: 8,
+  },
+  sheetHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sheetTitle: {
+    fontFamily: 'Inter_700Bold',
+    fontSize: 12,
+  },
+  sheetHint: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 10.5,
+    lineHeight: 14,
+    color: '#475569',
+  },
+  sheetInput: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    fontFamily: 'JetBrainsMono_500Medium',
+    fontSize: 11,
+    color: '#0F172A',
+  },
+  formatPillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  formatPill: {
+    flex: 1,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  formatPillIdle: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#CBD5E1',
+  },
+  formatPillText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 10,
+  },
+  formatPillTextActive: {
+    color: '#FFFFFF',
+  },
+  formatPillTextIdle: {
+    color: '#334155',
+  },
+  sheetBtnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sheetTestBtn: {
+    flex: 1,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  sheetTestBtnText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 11,
+  },
+  sheetSyncBtn: {
+    flex: 1,
+    height: 34,
+    borderRadius: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  sheetSyncBtnText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 11,
+    color: '#FFFFFF',
+  },
+  sheetStatusBox: {
+    borderWidth: 1,
+    borderRadius: 7,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  sheetStatusOk: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+  },
+  sheetStatusErr: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  sheetStatusText: {
+    fontFamily: 'JetBrainsMono_500Medium',
+    fontSize: 10.5,
+  },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -657,7 +1043,7 @@ const styles = StyleSheet.create({
     borderColor: '#FECACA',
   },
   errorText: {
-    fontFamily: 'Inter_500Medium',
+    fontFamily: 'Inter_600SemiBold',
     fontSize: 12,
     color: '#DC2626',
     flex: 1,
