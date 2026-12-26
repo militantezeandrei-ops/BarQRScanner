@@ -1416,6 +1416,34 @@ export default function FileExplorerScreen() {
         >
           <View className="flex-row items-center justify-between gap-2">
             <View className="flex-1 min-w-0 flex-row items-center gap-2">
+              <Pressable
+                onPress={() => {
+                  if (viewingUnfiled) {
+                    setViewingUnfiled(false);
+                  } else if (activeFolder) {
+                    setActiveFolder(activeListType, activeFolder.parentId ?? null);
+                  }
+                }}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Back to parent folder"
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  backgroundColor: '#FFFFFF',
+                  borderWidth: 1,
+                  borderColor: isRefundList ? '#BFDBFE' : '#E2E8F0',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <MaterialIcons
+                  name="arrow-back"
+                  size={18}
+                  color={isRefundList ? '#0F294D' : '#0F172A'}
+                />
+              </Pressable>
               <MaterialIcons
                 name="folder-open"
                 size={20}
@@ -1982,6 +2010,7 @@ export default function FileExplorerScreen() {
         title={`Move ${selectedIds.size} Selected`}
         subtitle="Choose destination folder"
         listType={activeListType}
+        allowCrossList={true}
         folders={folders}
         selectedFolderId={activeFolder?.id ?? null}
         folderCounts={folderCounts}
@@ -1989,15 +2018,15 @@ export default function FileExplorerScreen() {
         rootLabel="Unfiled (No Folder)"
         rootSubtitle="Move outside any folder"
         onClose={() => setBulkMoveOpen(false)}
-        onSelect={async (folderId) => {
+        onSelect={async (folderId, targetListType) => {
           const ids = Array.from(selectedIds);
           if (ids.length > 0) {
-            await assignParcelsFolderBulk(ids, folderId);
+            await assignParcelsFolderBulk(ids, folderId, targetListType);
             exitSelectionMode();
           }
         }}
-        onCreateFolder={async (name, anyCourier, parentId) => {
-          return createFolder(name, activeListType, {
+        onCreateFolder={async (name, anyCourier, parentId, targetListType) => {
+          return createFolder(name, targetListType ?? activeListType, {
             parentId: parentId ?? null,
             anyCourier,
             setActive: false,

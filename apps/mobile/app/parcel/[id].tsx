@@ -124,9 +124,13 @@ export default function ParcelDetailsScreen() {
     ? getFolderPathString(folders, parcel.folderId)
     : '';
 
-  const handleAssignFolder = async (nextFolderId: string | null) => {
-    if ((parcel.folderId ?? null) === nextFolderId) return;
-    await assignParcelFolder(parcel.id, nextFolderId);
+  const handleAssignFolder = async (
+    nextFolderId: string | null,
+    targetListType?: ParcelListType
+  ) => {
+    const resolvedList = targetListType ?? currentListType;
+    if ((parcel.folderId ?? null) === nextFolderId && currentListType === resolvedList) return;
+    await assignParcelFolder(parcel.id, nextFolderId, resolvedList);
   };
 
   const handleSaveSku = async () => {
@@ -288,7 +292,9 @@ export default function ParcelDetailsScreen() {
                 Folder
               </Text>
               <Text className="font-medium text-sm text-light-on-surface" numberOfLines={1}>
-                {currentFolderPath ? `Home / ${currentFolderPath}` : 'Unfiled'}
+                {currentFolderPath
+                  ? `${currentListType === 'refund' ? 'Refund' : 'Scans'} · ${currentFolderPath}`
+                  : `${currentListType === 'refund' ? 'Refund/Cancel' : 'Scans'} · Unfiled`}
               </Text>
             </View>
           </View>
@@ -396,6 +402,7 @@ export default function ParcelDetailsScreen() {
         title="Organize to Folder"
         subtitle={parcel.trackingNumber}
         listType={currentListType}
+        allowCrossList={true}
         folders={folders}
         selectedFolderId={parcel.folderId ?? null}
         folderCounts={folderCounts}
@@ -404,8 +411,8 @@ export default function ParcelDetailsScreen() {
         rootSubtitle="Keep outside any folder"
         onClose={() => setFolderPopupOpen(false)}
         onSelect={handleAssignFolder}
-        onCreateFolder={async (name, anyCourier, parentId) => {
-          return createFolder(name, currentListType, {
+        onCreateFolder={async (name, anyCourier, parentId, targetListType) => {
+          return createFolder(name, targetListType ?? currentListType, {
             parentId: parentId ?? null,
             anyCourier,
             setActive: false,

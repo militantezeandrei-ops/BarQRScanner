@@ -1,7 +1,36 @@
+import { Platform } from 'react-native';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as FileSystem from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { buildOrganizedImagePath, CourierCode } from '@scantrack/shared';
+
+interface SquareHeicResult {
+  path: string;
+  uri: string;
+  filename: string;
+  extension: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  format: string;
+}
+
+interface ScanBeeperImageModule {
+  processSquareHeic?: (
+    sourcePath: string,
+    outputDir: string,
+    baseName: string,
+    maxSize: number,
+    quality: number
+  ) => Promise<SquareHeicResult>;
+}
+
+const nativeImageProcessor =
+  Platform.OS === 'android'
+    ? requireOptionalNativeModule<ScanBeeperImageModule>('ScanBeeper')
+    : null;
 
 function getBaseDir(): string {
   if (!FileSystem.documentDirectory) {
@@ -10,12 +39,41 @@ function getBaseDir(): string {
   return `${FileSystem.documentDirectory}ScanTrack/`;
 }
 
+export function getImageExtensionFromUri(uri: string | null | undefined): string {
+  if (!uri) return 'jpg';
+  const clean = uri.split('?')[0] ?? uri;
+  const match = clean.match(/\.([a-zA-Z0-9]+)$/);
+  const ext = match?.[1]?.toLowerCase();
+  if (ext === 'heic' || ext === 'heif' || ext === 'webp' || ext === 'png' || ext === 'jpg' || ext === 'jpeg') {
+    return ext === 'jpeg' ? 'jpg' : ext;
+  }
+  return 'jpg';
+}
+
+export function getMimeTypeForUri(uri: string | null | undefined): string {
+  const ext = getImageExtensionFromUri(uri);
+  switch (ext) {
+    case 'heic':
+    case 'heif':
+      return 'image/heic';
+    case 'webp':
+      return 'image/webp';
+    case 'png':
+      return 'image/png';
+    default:
+      return 'image/jpeg';
+  }
+}
+
 export interface SavedImageMeta {
   localUri: string;
   folderPath: string;
   filename: string;
   relativePath: string;
   sizeBytes: number;
+  width: number;
+  height: number;
+  format: string;
   savedToGallery: boolean;
 }
 
@@ -24,28 +82,83 @@ export async function saveOrganizedParcelPhoto(
   trackingNumber: string,
   courier: CourierCode,
   scannedAtIso: string,
-  folderName?: string | null
+  folderName?: string | null,
+  fallbackWidth = 1024,
+  fallbackHeight = 1024
 ): Promise<SavedImageMeta> {
-  const { folderPath, filename, fullRelativePath } = buildOrganizedImagePath(
+  const { folderPath, filename: heicFilename } = buildOrganizedImagePath(
     trackingNumber,
     courier,
     scannedAtIso,
-    folderName
+    folderName,
+    'heic'
   );
+  const safeBaseName = heicFilename.replace(/\.[^.]+$/, '');
 
   const targetDir = `${getBaseDir()}${folderPath}/`;
   await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
 
   const normalizedSource = sourceUri.startsWith('file://') ? sourceUri : `file://${sourceUri}`;
-  const targetUri = `${targetDir}${filename}`;
+  let targetUri = '';
+  let finalFilename = '';
+  let finalRelativePath = '';
+  let width = fallbackWidth;
+  let height = fallbackHeight;
+  let format = getImageExtensionFromUri(normalizedSource);
+  let sizeBytes = 0;
 
-  await FileSystem.copyAsync({
-    from: normalizedSource,
-    to: targetUri,
-  });
+  if (Platform.OS === 'android' && nativeImageProcessor?.processSquareHeic) {
+    try {
+      const processed = await nativeImageProcessor.processSquareHeic(
+        normalizedSource,
+        targetDir,
+        safeBaseName,
+        1024,
+        76
+      );
+      targetUri = processed.uri.startsWith('file://') ? processed.uri : `file://${processed.path}`;
+      finalFilename = processed.filename;
+      finalRelativePath = `${folderPath}/${finalFilename}`;
+      width = processed.width;
+      height = processed.height;
+      format = processed.format || processed.extension || 'heic';
+      sizeBytes = processed.sizeBytes;
 
-  const info = await FileSystem.getInfoAsync(targetUri, { size: true });
-  const sizeBytes = info.exists && 'size' in info && typeof info.size === 'number' ? info.size : 0;
+      if (normalizedSource !== targetUri) {
+        try {
+          await FileSystem.deleteAsync(normalizedSource, { idempotent: true });
+        } catch {
+          // Non-fatal cleanup of temp camera cache file
+        }
+      }
+    } catch {
+      targetUri = '';
+    }
+  }
+
+  if (!targetUri) {
+    const sourceExt = getImageExtensionFromUri(normalizedSource);
+    const fallbackPath = buildOrganizedImagePath(
+      trackingNumber,
+      courier,
+      scannedAtIso,
+      folderName,
+      sourceExt
+    );
+    finalFilename = fallbackPath.filename;
+    finalRelativePath = fallbackPath.fullRelativePath;
+    format = sourceExt;
+    targetUri = `${targetDir}${finalFilename}`;
+    await FileSystem.copyAsync({
+      from: normalizedSource,
+      to: targetUri,
+    });
+  }
+
+  if (sizeBytes <= 0) {
+    const info = await FileSystem.getInfoAsync(targetUri, { size: true });
+    sizeBytes = info.exists && 'size' in info && typeof info.size === 'number' ? info.size : 0;
+  }
 
   let savedToGallery = false;
   try {
@@ -57,9 +170,12 @@ export async function saveOrganizedParcelPhoto(
   return {
     localUri: targetUri,
     folderPath,
-    filename,
-    relativePath: fullRelativePath,
+    filename: finalFilename,
+    relativePath: finalRelativePath,
     sizeBytes,
+    width,
+    height,
+    format,
     savedToGallery,
   };
 }
@@ -71,11 +187,13 @@ export async function moveOrganizedParcelPhoto(
   scannedAtIso: string,
   folderName?: string | null
 ): Promise<SavedImageMeta> {
+  const existingExt = getImageExtensionFromUri(currentLocalUri);
   const { folderPath, filename, fullRelativePath } = buildOrganizedImagePath(
     newTrackingNumber,
     newCourier,
     scannedAtIso,
-    folderName
+    folderName,
+    existingExt
   );
 
   const targetDir = `${getBaseDir()}${folderPath}/`;
@@ -98,6 +216,9 @@ export async function moveOrganizedParcelPhoto(
     filename,
     relativePath: fullRelativePath,
     sizeBytes,
+    width: 0,
+    height: 0,
+    format: existingExt,
     savedToGallery: false,
   };
 }
@@ -126,7 +247,7 @@ export async function shareParcelImage(localUri: string): Promise<void> {
     throw new Error('Sharing is not available on this device.');
   }
   await Sharing.shareAsync(localUri, {
-    mimeType: 'image/jpeg',
+    mimeType: getMimeTypeForUri(localUri),
     dialogTitle: 'Share Parcel Label Image',
   });
 }

@@ -11,6 +11,7 @@ import {
   COURIER_COLORS,
   COURIERS,
   getFolderPathString,
+  ParcelListType,
 } from '@scantrack/shared';
 import { useScannerStore } from '../../src/store/useScannerStore';
 import { ScreenHeader } from '../../src/components/ScreenHeader';
@@ -30,6 +31,7 @@ export default function OrganizerScreen() {
   const [trackingId, setTrackingId] = useState(parcel?.trackingNumber ?? '');
   const [sku, setSku] = useState(parcel?.sku ?? '');
   const [folderId, setFolderId] = useState<string | null>(parcel?.folderId ?? null);
+  const [targetListType, setTargetListType] = useState<ParcelListType>(parcel?.listType ?? 'normal');
   const [folderPopupOpen, setFolderPopupOpen] = useState(false);
 
   if (!parcel) {
@@ -45,17 +47,21 @@ export default function OrganizerScreen() {
     );
   }
 
-  const currentListType = parcel.listType ?? 'normal';
+  const currentListType: ParcelListType = targetListType;
   const selectedFolder = folderId
-    ? folders.find((f) => f.id === folderId && f.listType === currentListType) ?? null
+    ? folders.find((f) => f.id === folderId) ?? null
     : null;
   const selectedFolderPath = folderId ? getFolderPathString(folders, folderId) : '';
+  const existingExt = parcel.localImageUri
+    ? (parcel.localImageUri.split('?')[0] ?? parcel.localImageUri).match(/\.([a-zA-Z0-9]+)$/)?.[1]?.toLowerCase() ?? 'jpg'
+    : 'heic';
 
   const previewPath = buildOrganizedImagePath(
     trackingId || parcel.trackingNumber,
     courier,
     parcel.scannedAt,
-    selectedFolder?.name ?? null
+    selectedFolder?.name ?? null,
+    existingExt
   ).fullRelativePath;
 
   const handleSave = async () => {
@@ -65,6 +71,7 @@ export default function OrganizerScreen() {
       trackingNumber: trackingId.trim() || parcel.trackingNumber,
       sku,
       folderId,
+      listType: selectedFolder?.listType ?? targetListType,
     });
     router.back();
   };
@@ -214,6 +221,7 @@ export default function OrganizerScreen() {
         title="Destination Folder"
         subtitle={trackingId || parcel.trackingNumber}
         listType={currentListType}
+        allowCrossList={true}
         folders={folders}
         selectedFolderId={folderId}
         folderCounts={folderCounts}
@@ -221,9 +229,12 @@ export default function OrganizerScreen() {
         rootLabel="Unfiled (No Folder)"
         rootSubtitle="Keep outside any folder"
         onClose={() => setFolderPopupOpen(false)}
-        onSelect={(nextId) => setFolderId(nextId)}
-        onCreateFolder={async (name, anyCourier, parentId) => {
-          return createFolder(name, currentListType, {
+        onSelect={(nextId, nextListType) => {
+          setFolderId(nextId);
+          setTargetListType(nextListType);
+        }}
+        onCreateFolder={async (name, anyCourier, parentId, nextListType) => {
+          return createFolder(name, nextListType ?? currentListType, {
             parentId: parentId ?? null,
             anyCourier,
             setActive: false,

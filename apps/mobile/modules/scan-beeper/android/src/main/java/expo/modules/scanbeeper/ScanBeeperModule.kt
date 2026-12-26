@@ -1,10 +1,16 @@
 package expo.modules.scanbeeper
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
 import android.media.ToneGenerator
+import android.os.Build
+import androidx.exifinterface.media.ExifInterface
+import androidx.heifwriter.HeifWriter
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
@@ -64,6 +70,10 @@ class ScanBeeperModule : Module() {
 
     Function("getAudioStatus") {
       getStatusMap()
+    }
+
+    AsyncFunction("processSquareHeic") { sourcePath: String, outputDir: String, baseName: String, maxSize: Int, quality: Int ->
+      processSquareHeic(sourcePath, outputDir, baseName, maxSize, quality)
     }
   }
 
@@ -392,6 +402,217 @@ class ScanBeeperModule : Module() {
     }
 
     return out
+  }
+
+  @Suppress("DEPRECATION")
+  private fun processSquareHeic(
+    sourcePath: String,
+    outputDir: String,
+    baseName: String,
+    maxSize: Int,
+    quality: Int
+  ): Map<String, Any> {
+    val cleanSrc = sourcePath.removePrefix("file://")
+    val cleanDir = outputDir.removePrefix("file://")
+    val srcFile = File(cleanSrc)
+    if (!srcFile.exists()) {
+      throw IllegalArgumentException("Source image does not exist: $cleanSrc")
+    }
+
+    val dirFile = File(cleanDir)
+    if (!dirFile.exists()) {
+      dirFile.mkdirs()
+    }
+
+    val targetMax = maxSize.coerceIn(256, 2048)
+    val clampedQuality = quality.coerceIn(40, 95)
+
+    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(srcFile.absolutePath, boundsOpts)
+    val rawW = boundsOpts.outWidth
+    val rawH = boundsOpts.outHeight
+    if (rawW <= 0 || rawH <= 0) {
+      throw IllegalStateException("Unable to decode image dimensions")
+    }
+
+    var sampleSize = 1
+    val halfW = rawW / 2
+    val halfH = rawH / 2
+    while ((halfW / sampleSize) >= targetMax && (halfH / sampleSize) >= targetMax) {
+      sampleSize *= 2
+    }
+
+    var decoded: Bitmap? = null
+    var upright: Bitmap? = null
+    var cropped: Bitmap? = null
+    var scaled: Bitmap? = null
+    var finalBitmap: Bitmap? = null
+
+    try {
+      val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+      }
+      decoded = BitmapFactory.decodeFile(srcFile.absolutePath, decodeOpts)
+        ?: throw IllegalStateException("Failed to decode captured photo")
+
+      val orientation = try {
+        ExifInterface(srcFile.absolutePath).getAttributeInt(
+          ExifInterface.TAG_ORIENTATION,
+          ExifInterface.ORIENTATION_NORMAL
+        )
+      } catch (_: Throwable) {
+        ExifInterface.ORIENTATION_NORMAL
+      }
+
+      val matrix = Matrix()
+      var needsTransform = true
+      when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> {
+          matrix.postRotate(90f)
+          matrix.postScale(-1f, 1f)
+        }
+        ExifInterface.ORIENTATION_TRANSVERSE -> {
+          matrix.postRotate(270f)
+          matrix.postScale(-1f, 1f)
+        }
+        else -> needsTransform = false
+      }
+
+      upright = if (needsTransform) {
+        Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+      } else {
+        decoded
+      }
+
+      val w = upright.width
+      val h = upright.height
+      val side = minOf(w, h)
+      val x = (w - side) / 2
+      val y = (h - side) / 2
+      cropped = if (w == h) {
+        upright
+      } else {
+        Bitmap.createBitmap(upright, x, y, side, side)
+      }
+
+      // Multiple of 16 ensures broad Android HEVC encoder compatibility
+      val finalSide = ((minOf(side, targetMax) / 16) * 16).coerceAtLeast(256)
+      scaled = if (cropped.width != finalSide || cropped.height != finalSide) {
+        Bitmap.createScaledBitmap(cropped, finalSide, finalSide, true)
+      } else {
+        cropped
+      }
+
+      val targetBitmap: Bitmap = if (scaled.config != Bitmap.Config.ARGB_8888) {
+        scaled.copy(Bitmap.Config.ARGB_8888, false)
+          ?: throw IllegalStateException("Failed to convert bitmap to ARGB_8888")
+      } else {
+        scaled
+      }
+      finalBitmap = targetBitmap
+
+      val cleanBase = baseName.trim().ifEmpty { "parcel_${System.currentTimeMillis()}" }
+      var outFile: File? = null
+      var ext = "jpg"
+      var mimeType = "image/jpeg"
+
+      // Primary: HEIC via AndroidX HeifWriter (API 28+)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val heicFile = File(dirFile, "$cleanBase.heic")
+        if (heicFile.exists()) heicFile.delete()
+        var writer: HeifWriter? = null
+        try {
+          writer = HeifWriter.Builder(
+            heicFile.absolutePath,
+            finalSide,
+            finalSide,
+            HeifWriter.INPUT_MODE_BITMAP
+          )
+            .setQuality(clampedQuality)
+            .setMaxImages(1)
+            .build()
+          writer.start()
+          writer.addBitmap(targetBitmap)
+          writer.stop(5000)
+          if (heicFile.exists() && heicFile.length() > 0L) {
+            outFile = heicFile
+            ext = "heic"
+            mimeType = "image/heic"
+          } else {
+            heicFile.delete()
+          }
+        } catch (_: Throwable) {
+          try { heicFile.delete() } catch (_: Throwable) {}
+        } finally {
+          try { writer?.close() } catch (_: Throwable) {}
+        }
+      }
+
+      // Fallback 1: WebP (small modern size when HEVC encoder unavailable)
+      if (outFile == null) {
+        val webpFile = File(dirFile, "$cleanBase.webp")
+        if (webpFile.exists()) webpFile.delete()
+        try {
+          val webpFormat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+          } else {
+            Bitmap.CompressFormat.WEBP
+          }
+          val ok = FileOutputStream(webpFile).use { out ->
+            targetBitmap.compress(webpFormat, clampedQuality, out)
+          }
+          if (ok && webpFile.exists() && webpFile.length() > 0L) {
+            outFile = webpFile
+            ext = "webp"
+            mimeType = "image/webp"
+          } else {
+            webpFile.delete()
+          }
+        } catch (_: Throwable) {
+          try { webpFile.delete() } catch (_: Throwable) {}
+        }
+      }
+
+      // Fallback 2: JPEG
+      if (outFile == null) {
+        val jpgFile = File(dirFile, "$cleanBase.jpg")
+        if (jpgFile.exists()) jpgFile.delete()
+        val ok = FileOutputStream(jpgFile).use { out ->
+          targetBitmap.compress(Bitmap.CompressFormat.JPEG, clampedQuality, out)
+        }
+        if (!ok || !jpgFile.exists() || jpgFile.length() == 0L) {
+          throw IllegalStateException("Failed to encode image as HEIC, WebP, or JPEG")
+        }
+        outFile = jpgFile
+        ext = "jpg"
+        mimeType = "image/jpeg"
+      }
+
+      return mapOf(
+        "path" to outFile.absolutePath,
+        "uri" to "file://${outFile.absolutePath}",
+        "filename" to outFile.name,
+        "extension" to ext,
+        "mimeType" to mimeType,
+        "width" to finalSide,
+        "height" to finalSide,
+        "sizeBytes" to outFile.length().toInt(),
+        "format" to ext
+      )
+    } finally {
+      val seen = HashSet<Bitmap>()
+      for (bmp in listOfNotNull(finalBitmap, scaled, cropped, upright, decoded)) {
+        if (seen.add(bmp) && !bmp.isRecycled) {
+          try { bmp.recycle() } catch (_: Throwable) {}
+        }
+      }
+    }
   }
 
   private fun releaseAll() {

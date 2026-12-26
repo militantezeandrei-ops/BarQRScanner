@@ -51,7 +51,8 @@
           "photosPermission": "Allow ZDM to save captured parcel label images.",
           "savePhotosPermission": "Allow ZDM to save parcel label photos to your gallery."
         }
-      ]
+      ],
+      "./plugins/withHeifwriterOverride"
     ],
     "experiments": {
       "typedRoutes": true

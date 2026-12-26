@@ -454,6 +454,14 @@ describe('path and formatting helpers', () => {
       filename: 'SPEPH061234567890.jpg',
       fullRelativePath: `${expectedDate}/RTS_Batch_1/SPEPH061234567890.jpg`,
     });
+    assert.deepEqual(
+      buildOrganizedImagePath('SPEPH061234567890', 'SPX/Shopee', iso, 'RTS Batch 1', 'heic'),
+      {
+        folderPath: `${expectedDate}/RTS_Batch_1`,
+        filename: 'SPEPH061234567890.heic',
+        fullRelativePath: `${expectedDate}/RTS_Batch_1/SPEPH061234567890.heic`,
+      }
+    );
   });
 
   it('formats byte sizes', () => {

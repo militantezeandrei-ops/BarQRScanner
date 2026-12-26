@@ -465,6 +465,50 @@ function writeLocalProperties(sdkDir) {
   console.log(`[ok] Wrote ${localPropsPath}`);
 }
 
+function ensureHeifwriterManifestOverride() {
+  const manifestPath = path.join(androidDir, 'app', 'src', 'main', 'AndroidManifest.xml');
+  if (!fs.existsSync(manifestPath)) return;
+
+  let xml = fs.readFileSync(manifestPath, 'utf8');
+  if (xml.includes('androidx.heifwriter')) return;
+
+  if (!xml.includes('xmlns:tools=')) {
+    xml = xml.replace(
+      /<manifest\b([^>]*)>/,
+      '<manifest$1 xmlns:tools="http://schemas.android.com/tools">'
+    );
+  }
+
+  if (/<uses-sdk\b[^>]*tools:overrideLibrary="([^"]*)"/.test(xml)) {
+    xml = xml.replace(
+      /(<uses-sdk\b[^>]*tools:overrideLibrary=")([^"]*)(")/,
+      (_, prefix, existing, suffix) => {
+        const libs = existing
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (!libs.includes('androidx.heifwriter')) {
+          libs.push('androidx.heifwriter');
+        }
+        return `${prefix}${libs.join(',')}${suffix}`;
+      }
+    );
+  } else if (/<uses-sdk\b([^>]*?)\s*\/>/.test(xml)) {
+    xml = xml.replace(
+      /<uses-sdk\b([^>]*?)\s*\/>/,
+      '<uses-sdk$1 tools:overrideLibrary="androidx.heifwriter"/>'
+    );
+  } else {
+    xml = xml.replace(
+      /(<manifest\b[^>]*>)/,
+      '$1\n  <uses-sdk tools:overrideLibrary="androidx.heifwriter"/>'
+    );
+  }
+
+  fs.writeFileSync(manifestPath, xml, 'utf8');
+  console.log(`[ok] Added tools:overrideLibrary="androidx.heifwriter" to ${manifestPath}`);
+}
+
 function buildChildEnv(javaInfo, sdkInfo) {
   const env = { ...process.env };
   const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH';
@@ -643,6 +687,7 @@ function main() {
 
   // Write local.properties and ensure gradlew is executable
   writeLocalProperties(sdkInfo.sdkDir);
+  ensureHeifwriterManifestOverride();
   const gradlewPath = path.join(androidDir, IS_WIN ? 'gradlew.bat' : 'gradlew');
   if (!IS_WIN && fs.existsSync(gradlewPath)) {
     fs.chmodSync(gradlewPath, 0o755);

@@ -462,24 +462,33 @@ export async function deleteFolderById(id: string): Promise<void> {
 export async function updateParcelFolder(
   id: string,
   folderId: string | null,
-  folderName: string | null
+  folderName: string | null,
+  listType?: ParcelListType
 ): Promise<void> {
-  await assignParcelsFolderBulk([id], folderId, folderName);
+  await assignParcelsFolderBulk([id], folderId, folderName, listType);
 }
 
 export async function assignParcelsFolderBulk(
   ids: string[],
   folderId: string | null,
-  folderName: string | null
+  folderName: string | null,
+  listType?: ParcelListType
 ): Promise<void> {
   if (ids.length === 0) return;
   const db = await getDatabase();
   const placeholders = ids.map(() => '?').join(', ');
   await runSerializedTransaction(db, async () => {
-    await db.runAsync(
-      `UPDATE parcels SET folder_id = ?, folder_name = ?, sync_status = 'pending' WHERE id IN (${placeholders})`,
-      [folderId, folderName, ...ids]
-    );
+    if (listType) {
+      await db.runAsync(
+        `UPDATE parcels SET list_type = ?, folder_id = ?, folder_name = ?, sync_status = 'pending' WHERE id IN (${placeholders})`,
+        [listType, folderId, folderName, ...ids]
+      );
+    } else {
+      await db.runAsync(
+        `UPDATE parcels SET folder_id = ?, folder_name = ?, sync_status = 'pending' WHERE id IN (${placeholders})`,
+        [folderId, folderName, ...ids]
+      );
+    }
   });
 }
 
@@ -689,6 +698,8 @@ export async function updateParcelOrganization(
     folderId?: string | null;
     folderName?: string | null;
     hasFolderUpdate?: boolean;
+    listType?: ParcelListType;
+    hasListTypeUpdate?: boolean;
   }
 ): Promise<void> {
   const db = await getDatabase();
@@ -716,6 +727,10 @@ export async function updateParcelOrganization(
   if (updates.hasFolderUpdate) {
     sets.push('folder_id = ?', 'folder_name = ?');
     params.push(updates.folderId ?? null, updates.folderName ?? null);
+  }
+  if (updates.hasListTypeUpdate && updates.listType) {
+    sets.push('list_type = ?');
+    params.push(updates.listType);
   }
   params.push(id);
   await db.runAsync(`UPDATE parcels SET ${sets.join(', ')} WHERE id = ?`, params);

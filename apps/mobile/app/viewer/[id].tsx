@@ -113,8 +113,8 @@ export default function FullScreenParcelImageViewerScreen() {
                 source={{ uri: localImageUri }}
                 resizeMode="contain"
                 style={{
-                  width: 340 * zoom,
-                  height: 440 * zoom,
+                  width: (parcel.imageWidth > 0 && parcel.imageWidth === parcel.imageHeight ? 320 : 340) * zoom,
+                  height: (parcel.imageWidth > 0 && parcel.imageWidth === parcel.imageHeight ? 320 : 440) * zoom,
                   borderRadius: 12,
                   borderWidth: 1,
                   borderColor: '#1E293B',
@@ -172,11 +172,13 @@ export default function FullScreenParcelImageViewerScreen() {
       {localImageUri ? (
         <View className="bg-dark-surface-container-low border-t border-dark-outline-variant px-4 py-3.5 gap-3">
           <View className="flex-row items-center justify-between">
-            <Text className="font-mono text-xs text-emerald" numberOfLines={1}>
+            <Text className="font-mono text-xs text-emerald flex-1" numberOfLines={1}>
               {parcel.remoteImagePath ?? parcel.imageFilename}
             </Text>
-            <Text className="font-sans text-xs text-dark-on-surface-variant shrink-0 pl-2">
-              {formatBytes(parcel.imageSizeBytes)}
+            <Text className="font-mono text-xs text-dark-on-surface-variant shrink-0 pl-2">
+              {parcel.imageWidth > 0 && parcel.imageHeight > 0
+                ? `${parcel.imageWidth}×${parcel.imageHeight} · ${formatBytes(parcel.imageSizeBytes)}`
+                : formatBytes(parcel.imageSizeBytes)}
             </Text>
           </View>
 

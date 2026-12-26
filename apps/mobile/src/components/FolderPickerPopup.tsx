@@ -26,6 +26,7 @@ interface FolderPickerPopupProps {
   title?: string;
   subtitle?: string;
   listType: ParcelListType;
+  allowCrossList?: boolean;
   folders: FolderRecord[];
   selectedFolderId: string | null;
   folderCounts?: Record<string, number>;
@@ -34,11 +35,12 @@ interface FolderPickerPopupProps {
   rootSubtitle?: string;
   createParentId?: string | null;
   showAnyCourierToggle?: boolean;
-  onSelect: (folderId: string | null) => void | Promise<void>;
+  onSelect: (folderId: string | null, targetListType: ParcelListType) => void | Promise<void>;
   onCreateFolder?: (
     name: string,
     anyCourier: boolean,
-    parentId?: string | null
+    parentId?: string | null,
+    targetListType?: ParcelListType
   ) => Promise<FolderRecord>;
   onToggleAnyCourier?: (folderId: string) => Promise<void>;
   onClose: () => void;
@@ -49,6 +51,7 @@ export function FolderPickerPopup({
   title = 'Select Folder',
   subtitle,
   listType,
+  allowCrossList = false,
   folders,
   selectedFolderId,
   folderCounts = {},
@@ -63,6 +66,7 @@ export function FolderPickerPopup({
   onClose,
 }: FolderPickerPopupProps) {
   const [rendered, setRendered] = useState(visible);
+  const [activeListType, setActiveListType] = useState<ParcelListType>(listType);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [newAnyCourier, setNewAnyCourier] = useState(true);
@@ -74,7 +78,8 @@ export function FolderPickerPopup({
   const cardTranslateY = useRef(new Animated.Value(16)).current;
   const isClosingRef = useRef(false);
 
-  const isRefund = listType === 'refund';
+  const effectiveListType: ParcelListType = allowCrossList ? activeListType : listType;
+  const isRefund = effectiveListType === 'refund';
   const accentBg = isRefund ? '#1D4ED8' : '#10B981';
   const accentText = isRefund ? '#FFFFFF' : '#002113';
   const accentTintBg = isRefund ? '#EFF6FF' : '#ECFDF5';
@@ -89,6 +94,7 @@ export function FolderPickerPopup({
     if (visible) {
       isClosingRef.current = false;
       setRendered(true);
+      setActiveListType(listType);
       setCreating(false);
       setNewName('');
       setNewAnyCourier(true);
@@ -165,7 +171,7 @@ export function FolderPickerPopup({
     if (submitting) return;
     setSubmitting(true);
     try {
-      await onSelect(folderId);
+      await onSelect(folderId, effectiveListType);
       onClose();
     } finally {
       setSubmitting(false);
@@ -182,8 +188,9 @@ export function FolderPickerPopup({
     setError(null);
     setSubmitting(true);
     try {
-      const created = await onCreateFolder(trimmed, newAnyCourier, createParentId);
-      await onSelect(created.id);
+      const targetParent = effectiveListType === listType ? createParentId : null;
+      const created = await onCreateFolder(trimmed, newAnyCourier, targetParent, effectiveListType);
+      await onSelect(created.id, effectiveListType);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create folder.');
@@ -193,9 +200,12 @@ export function FolderPickerPopup({
   };
 
   const listLabel = isRefund ? 'Refund/Cancel' : 'Scans';
-  const treeNodes = flattenFoldersForTree(folders, listType, excludeFolderIds);
+  const scansCount = folders.filter((f) => f.listType === 'normal').length;
+  const refundCount = folders.filter((f) => f.listType === 'refund').length;
+  const isSameList = effectiveListType === listType;
+  const treeNodes = flattenFoldersForTree(folders, effectiveListType, excludeFolderIds);
   const treeStats = computeFolderTreeStats(
-    folders.filter((f) => f.listType === listType),
+    folders.filter((f) => f.listType === effectiveListType),
     folderCounts
   );
 
@@ -230,7 +240,7 @@ export function FolderPickerPopup({
                   {title}
                 </Text>
                 <Text style={styles.subtitle} numberOfLines={1}>
-                  {subtitle ?? `${listLabel} · ${folders.length} folder${folders.length === 1 ? '' : 's'}`}
+                  {subtitle ?? `${listLabel} · ${treeNodes.length} folder${treeNodes.length === 1 ? '' : 's'}`}
                 </Text>
               </View>
             </View>
@@ -243,6 +253,75 @@ export function FolderPickerPopup({
               <MaterialIcons name="close" size={18} color="#475569" />
             </Pressable>
           </View>
+
+          {/* Optional Cross-List Segmented Switcher (Scans <-> Refund/Cancel) */}
+          {allowCrossList ? (
+            <View style={styles.listSwitchRow}>
+              <Pressable
+                onPress={() => {
+                  setActiveListType('normal');
+                  setCreating(false);
+                  setError(null);
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: effectiveListType === 'normal' }}
+                style={[
+                  styles.listSwitchPill,
+                  effectiveListType === 'normal'
+                    ? styles.listSwitchScansActive
+                    : styles.listSwitchInactive,
+                ]}
+              >
+                <MaterialIcons
+                  name="table-chart"
+                  size={14}
+                  color={effectiveListType === 'normal' ? '#002113' : '#475569'}
+                />
+                <Text
+                  allowFontScaling={false}
+                  style={[
+                    styles.listSwitchText,
+                    { color: effectiveListType === 'normal' ? '#002113' : '#334155' },
+                  ]}
+                  numberOfLines={1}
+                >
+                  Scans ({scansCount})
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  setActiveListType('refund');
+                  setCreating(false);
+                  setError(null);
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: effectiveListType === 'refund' }}
+                style={[
+                  styles.listSwitchPill,
+                  effectiveListType === 'refund'
+                    ? styles.listSwitchRefundActive
+                    : styles.listSwitchInactive,
+                ]}
+              >
+                <MaterialIcons
+                  name="assignment-return"
+                  size={14}
+                  color={effectiveListType === 'refund' ? '#FFFFFF' : '#475569'}
+                />
+                <Text
+                  allowFontScaling={false}
+                  style={[
+                    styles.listSwitchText,
+                    { color: effectiveListType === 'refund' ? '#FFFFFF' : '#334155' },
+                  ]}
+                  numberOfLines={1}
+                >
+                  Refund/Cancel ({refundCount})
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
 
           {/* Any Courier toggle for active folder (when enabled in Live Camera) */}
           {showAnyCourierToggle && activeFolder && onToggleAnyCourier ? (
@@ -277,7 +356,7 @@ export function FolderPickerPopup({
               disabled={submitting}
               style={[
                 styles.optionRow,
-                selectedFolderId === null
+                isSameList && selectedFolderId === null
                   ? styles.optionRowSelectedDark
                   : styles.optionRowDefault,
               ]}
@@ -286,22 +365,22 @@ export function FolderPickerPopup({
                 <MaterialIcons
                   name="layers-clear"
                   size={18}
-                  color={selectedFolderId === null ? '#FFFFFF' : '#64748B'}
+                  color={isSameList && selectedFolderId === null ? '#FFFFFF' : '#64748B'}
                 />
                 <View style={styles.optionTextCol}>
                   <Text
                     style={[
                       styles.optionTitle,
-                      selectedFolderId === null && { color: '#FFFFFF' },
+                      isSameList && selectedFolderId === null && { color: '#FFFFFF' },
                     ]}
                     numberOfLines={1}
                   >
-                    {rootLabel}
+                    {allowCrossList ? `${listLabel} · Unfiled` : rootLabel}
                   </Text>
                   <Text
                     style={[
                       styles.optionMeta,
-                      selectedFolderId === null && { color: 'rgba(255,255,255,0.75)' },
+                      isSameList && selectedFolderId === null && { color: 'rgba(255,255,255,0.75)' },
                     ]}
                     numberOfLines={1}
                   >
@@ -310,7 +389,7 @@ export function FolderPickerPopup({
                   </Text>
                 </View>
               </View>
-              {selectedFolderId === null ? (
+              {isSameList && selectedFolderId === null ? (
                 <MaterialIcons name="check-circle" size={19} color="#10B981" />
               ) : null}
             </Pressable>
@@ -322,7 +401,7 @@ export function FolderPickerPopup({
               </View>
             ) : (
               treeNodes.map(({ folder, depth }) => {
-                const isSelected = selectedFolderId === folder.id;
+                const isSelected = isSameList && selectedFolderId === folder.id;
                 const totalCount = treeStats.totalCounts[folder.id] ?? 0;
                 const subCount = treeStats.subfolderCounts[folder.id] ?? 0;
                 return (
@@ -531,6 +610,39 @@ const styles = StyleSheet.create({
     backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  listSwitchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 12,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  listSwitchPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderRadius: 9,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+  },
+  listSwitchScansActive: {
+    backgroundColor: '#10B981',
+  },
+  listSwitchRefundActive: {
+    backgroundColor: '#1D4ED8',
+  },
+  listSwitchInactive: {
+    backgroundColor: 'transparent',
+  },
+  listSwitchText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 12,
   },
   modeRow: {
     flexDirection: 'row',

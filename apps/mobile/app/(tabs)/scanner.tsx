@@ -6,6 +6,7 @@ import {
   Platform,
   Pressable,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,6 +19,7 @@ import {
   CameraRuntimeError,
   CodeType,
   useCameraDevice,
+  useCameraFormat,
   useCameraPermission,
   useCodeScanner,
 } from 'react-native-vision-camera';
@@ -316,7 +318,14 @@ export default function LiveScannerScreen() {
   }, [lastFeedback, triggerBoxFeedback]);
 
   // Rear camera only (front camera switch removed)
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const reticleSize = Math.min(screenWidth - 64, screenHeight < 740 ? 216 : 256);
   const device = useCameraDevice('back');
+  const cameraFormat = useCameraFormat(device, [
+    { photoAspectRatio: 1 },
+    { photoResolution: { width: 1440, height: 1440 } },
+    { videoResolution: { width: 1280, height: 720 } },
+  ]);
   const cameraZoom = device
     ? Math.min(device.maxZoom, Math.max(device.minZoom, (device.neutralZoom ?? 1) * zoomLevel))
     : 1;
@@ -832,6 +841,8 @@ export default function LiveScannerScreen() {
             ref={cameraRef}
             style={{ flex: 1 }}
             device={device}
+            format={cameraFormat}
+            photoQualityBalance="speed"
             isActive={isFocused && isAppActive}
             photo={true}
             torch={torchEnabled && device.hasTorch ? 'on' : 'off'}
@@ -1069,7 +1080,7 @@ export default function LiveScannerScreen() {
           ref={reticleBoxRef}
           onLayout={measureReticleBounds}
           collapsable={false}
-          className="w-full max-w-[265px] aspect-[4/3]"
+          style={{ width: reticleSize, height: reticleSize }}
         >
           <Pressable
             onPress={isPaused ? handleTogglePause : handleTapFocus}
@@ -1077,6 +1088,30 @@ export default function LiveScannerScreen() {
             style={{ borderColor: isPaused ? '#F59E0B' : reticleBorderColor }}
             className="w-full h-full rounded-xl border-[3px] bg-transparent items-center justify-center overflow-hidden relative"
           >
+            {!boxFeedback && !isCapturingPhoto && !isPaused ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  top: 8,
+                  right: 8,
+                  backgroundColor: 'rgba(11, 15, 20, 0.72)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(148, 163, 184, 0.35)',
+                  borderRadius: 999,
+                  paddingHorizontal: 7,
+                  paddingVertical: 2,
+                }}
+              >
+                <Text
+                  allowFontScaling={false}
+                  style={{ fontSize: 10, color: '#E2E8F0' }}
+                  className="font-mono"
+                >
+                  1:1 · HEIC
+                </Text>
+              </View>
+            ) : null}
             {isCapturingPhoto ? (
               <ActivityIndicator color="#10B981" size="small" />
             ) : isPaused ? (

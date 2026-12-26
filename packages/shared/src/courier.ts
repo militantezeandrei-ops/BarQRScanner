@@ -638,11 +638,13 @@ export function buildOrganizedImagePath(
   trackingNumber: string,
   courier: CourierCode,
   isoDate: string,
-  folderName?: string | null
+  folderName?: string | null,
+  extension: string = 'jpg'
 ): { folderPath: string; filename: string; fullRelativePath: string } {
   const dateFolder = formatDateFolder(isoDate);
   const safeTracking = sanitizeFilenameSegment(trackingNumber);
-  const filename = `${safeTracking}.jpg`;
+  const cleanExt = extension.trim().replace(/^\.+/, '').toLowerCase() || 'jpg';
+  const filename = `${safeTracking}.${cleanExt}`;
   const trimmedFolder = folderName?.trim();
   const folderSlug = trimmedFolder
     ? sanitizeFilenameSegment(trimmedFolder)
