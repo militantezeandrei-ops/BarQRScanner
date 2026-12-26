@@ -264,15 +264,32 @@ export function FolderModal({
           text: `Tab "${res.sheetName ?? 'Sheet1'}" is empty (headers auto-create on sync)`,
         });
       } else if (res.detectedMode === 'courier_columns') {
-        setSheetStatus({
-          ok: true,
-          text: `Tab "${res.sheetName ?? 'Sheet'}" · 9-Col (${res.matchedCouriers?.length ?? 0}/9 couriers, Row ${res.headerRow ?? 1})`,
-        });
+        const matched = res.matchedCouriers?.length ?? 0;
+        if (matched === 0) {
+          setSheetStatus({
+            ok: false,
+            text: `Tab "${res.sheetName ?? 'Sheet'}": No courier headers found in rows 1–100. Move headers to Row 1 or check tab name.`,
+          });
+        } else {
+          setSheetStatus({
+            ok: true,
+            text: `Tab "${res.sheetName ?? 'Sheet'}" · 9-Col (${matched}/9 couriers, Row ${res.headerRow ?? 1})`,
+          });
+        }
       } else {
-        setSheetStatus({
-          ok: true,
-          text: `Tab "${res.sheetName ?? 'Sheet'}" · Track col ${res.matchedColumns?.trackingCol || '?'}, SKU col ${res.matchedColumns?.skuCol || 'none'}`,
-        });
+        const tCol = res.matchedColumns?.trackingCol ?? 0;
+        const sCol = res.matchedColumns?.skuCol ?? 0;
+        if (tCol === 0) {
+          setSheetStatus({
+            ok: false,
+            text: `Tab "${res.sheetName ?? 'Sheet'}": No matching headers found in rows 1–100 (expected 9 couriers or Tracking Number + SKU).`,
+          });
+        } else {
+          setSheetStatus({
+            ok: true,
+            text: `Tab "${res.sheetName ?? 'Sheet'}" · Track col ${tCol}, SKU col ${sCol || 'none'}`,
+          });
+        }
       }
     } finally {
       setTestingSheet(false);

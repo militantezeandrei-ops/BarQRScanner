@@ -222,9 +222,9 @@ function scanHeaders_(sheet, requestedMode) {
     };
   }
 
-  const scanRows = Math.min(5, lastRow);
+  const scanRows = Math.min(100, lastRow);
   const scanWidth = Math.min(Math.max(lastCol, 1), 40);
-  const grid = sheet.getRange(1, 1, scanRows, scanWidth).getValues();
+  const grid = readRangeStrings_(sheet.getRange(1, 1, scanRows, scanWidth));
 
   let best = {
     score: -1,
@@ -452,7 +452,7 @@ function doPost(e) {
     if (layout.trackingCol <= 0) {
       return jsonResponse_({
         ok: false,
-        error: 'No Tracking Number column found in row 1-5 of tab "' + target.sheetName + '".',
+        error: 'No Tracking Number column found in rows 1-100 of tab "' + target.sheetName + '".',
       });
     }
 

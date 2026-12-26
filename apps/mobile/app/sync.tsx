@@ -42,19 +42,40 @@ const FORMAT_MODES: Array<{ value: SheetSyncFormatMode; label: string }> = [
   { value: 'tracking_sku', label: 'Track + SKU' },
 ];
 
-function formatInspectSummary(res: SheetInspectResult): string {
-  if (!res.ok) return res.error ?? 'Failed to detect sheet format.';
+function evaluateInspectDisplay(res: SheetInspectResult): { ok: boolean; text: string } {
+  if (!res.ok) return { ok: false, text: res.error ?? 'Failed to detect sheet format.' };
   const tab = res.sheetName ? `Tab "${res.sheetName}"` : 'Sheet';
   if (res.detectedMode === 'empty') {
-    return `Connected · ${tab} is empty (headers will auto-create on first sync)`;
+    return {
+      ok: true,
+      text: `Connected · ${tab} is empty (headers will auto-create on first sync)`,
+    };
   }
   if (res.detectedMode === 'courier_columns') {
     const matched = res.matchedCouriers?.length ?? 0;
-    return `Connected · ${tab} · 9-Col Matrix (${matched}/9 couriers, Row ${res.headerRow ?? 1})`;
+    if (matched === 0) {
+      return {
+        ok: false,
+        text: `${tab}: No courier headers found in rows 1–100. Move headers to Row 1 or check tab name.`,
+      };
+    }
+    return {
+      ok: true,
+      text: `Connected · ${tab} · 9-Col Matrix (${matched}/9 couriers, Row ${res.headerRow ?? 1})`,
+    };
   }
   const tCol = res.matchedColumns?.trackingCol ?? 0;
   const sCol = res.matchedColumns?.skuCol ?? 0;
-  return `Connected · ${tab} · Track + SKU (Track col ${tCol || '?'}, SKU col ${sCol || 'none'}, Row ${res.headerRow ?? 1})`;
+  if (tCol === 0) {
+    return {
+      ok: false,
+      text: `${tab}: No matching headers found in rows 1–100 (expected 9 couriers or Tracking Number + SKU).`,
+    };
+  }
+  return {
+    ok: true,
+    text: `Connected · ${tab} · Track + SKU (Track col ${tCol}, SKU col ${sCol || 'none'}, Row ${res.headerRow ?? 1})`,
+  };
 }
 
 export default function OfflineSyncStatusScreen() {
@@ -231,10 +252,7 @@ export default function OfflineSyncStatusScreen() {
       const res = await inspectSheetTarget(endpoint, draft);
       setListInspectStatus((prev) => ({
         ...prev,
-        [listType]: {
-          ok: res.ok,
-          text: formatInspectSummary(res),
-        },
+        [listType]: evaluateInspectDisplay(res),
       }));
     } finally {
       setTestingList(null);

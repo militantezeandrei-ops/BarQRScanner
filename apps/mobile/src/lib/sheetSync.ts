@@ -304,9 +304,9 @@ function scanHeaders_(sheet, requestedMode) {
     };
   }
 
-  const scanRows = Math.min(5, lastRow);
+  const scanRows = Math.min(100, lastRow);
   const scanWidth = Math.min(Math.max(lastCol, 1), 40);
-  const grid = sheet.getRange(1, 1, scanRows, scanWidth).getValues();
+  const grid = readRangeStrings_(sheet.getRange(1, 1, scanRows, scanWidth));
 
   let best = {
     score: -1,
@@ -534,7 +534,7 @@ function doPost(e) {
     if (layout.trackingCol <= 0) {
       return jsonResponse_({
         ok: false,
-        error: 'No Tracking Number column found in row 1-5 of tab "' + target.sheetName + '".',
+        error: 'No Tracking Number column found in rows 1-100 of tab "' + target.sheetName + '".',
       });
     }
 
@@ -842,6 +842,26 @@ function parseAppsScriptJson<T extends { ok: boolean; error?: string }>(
   }
 }
 
+const INSPECT_TIMEOUT_MS = 25000;
+const SYNC_TIMEOUT_MS = 30000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function inspectSheetTarget(
   endpointUrl: string,
   target?: Partial<SheetTargetConfig>
@@ -869,10 +889,14 @@ export async function inspectSheetTarget(
   }
 
   try {
-    const response = await fetch(fullUrl, {
-      method: 'GET',
-      redirect: 'follow',
-    });
+    const response = await fetchWithTimeout(
+      fullUrl,
+      {
+        method: 'GET',
+        redirect: 'follow',
+      },
+      INSPECT_TIMEOUT_MS
+    );
 
     if (!response.ok) {
       return {
@@ -892,9 +916,14 @@ export async function inspectSheetTarget(
     }
     return parsed;
   } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Network error testing Apps Script endpoint.',
+      error: isAbort
+        ? 'Timed out after 25s — Google Sheets took too long to wake up. Tap Test & Detect again.'
+        : err instanceof Error
+        ? err.message
+        : 'Network error testing Apps Script endpoint.',
     };
   }
 }
@@ -927,21 +956,25 @@ export async function syncParcelsToSheet(
   }));
 
   try {
-    const response = await fetch(trimmed, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
+    const response = await fetchWithTimeout(
+      trimmed,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'text/plain;charset=utf-8',
+        },
+        body: JSON.stringify({
+          source: 'zdm',
+          action: 'append_adaptive',
+          spreadsheetUrl: target?.spreadsheetUrl?.trim() ?? '',
+          sheetName: target?.sheetName?.trim() ?? '',
+          mode: target?.formatMode ?? 'auto',
+          rows,
+        }),
+        redirect: 'follow',
       },
-      body: JSON.stringify({
-        source: 'zdm',
-        action: 'append_adaptive',
-        spreadsheetUrl: target?.spreadsheetUrl?.trim() ?? '',
-        sheetName: target?.sheetName?.trim() ?? '',
-        mode: target?.formatMode ?? 'auto',
-        rows,
-      }),
-      redirect: 'follow',
-    });
+      SYNC_TIMEOUT_MS
+    );
 
     if (!response.ok) {
       const errorMsg = buildAppsScriptHttpError(response.status);
@@ -1008,7 +1041,12 @@ export async function syncParcelsToSheet(
       sheetName: parsed.sheetName,
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Network error syncing to Sheet.';
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const message = isAbort
+      ? 'Sync timed out after 30s — check your connection or tap Sync again.'
+      : err instanceof Error
+      ? err.message
+      : 'Network error syncing to Sheet.';
     const current = await loadSheetSyncConfig();
     if (current.endpointUrl.trim() === trimmed) {
       await saveSheetSyncConfig({
