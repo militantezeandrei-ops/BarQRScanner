@@ -101,7 +101,7 @@ export default function ParcelDetailsScreen() {
     if (hasPhoto) {
       router.push({ pathname: '/viewer/[id]', params: { id: parcel.id } });
     } else {
-      router.push({ pathname: '/(tabs)/scanner', params: { captureForId: parcel.id } });
+      router.navigate({ pathname: '/(tabs)/scanner', params: { captureForId: parcel.id } });
     }
   };
 

@@ -77,6 +77,14 @@ export interface SavedImageMeta {
   savedToGallery: boolean;
 }
 
+function stripUriQuery(uri: string): string {
+  return uri.split('?')[0] ?? uri;
+}
+
+function createUniqueCaptureSuffix(): string {
+  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
 export async function saveOrganizedParcelPhoto(
   sourceUri: string,
   trackingNumber: string,
@@ -94,6 +102,7 @@ export async function saveOrganizedParcelPhoto(
     'heic'
   );
   const safeBaseName = heicFilename.replace(/\.[^.]+$/, '');
+  const uniqueBaseName = `${safeBaseName}_${createUniqueCaptureSuffix()}`;
 
   const targetDir = `${getBaseDir()}${folderPath}/`;
   await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
@@ -112,7 +121,7 @@ export async function saveOrganizedParcelPhoto(
       const processed = await nativeImageProcessor.processSquareHeic(
         normalizedSource,
         targetDir,
-        safeBaseName,
+        uniqueBaseName,
         1024,
         76
       );
@@ -138,21 +147,21 @@ export async function saveOrganizedParcelPhoto(
 
   if (!targetUri) {
     const sourceExt = getImageExtensionFromUri(normalizedSource);
-    const fallbackPath = buildOrganizedImagePath(
-      trackingNumber,
-      courier,
-      scannedAtIso,
-      folderName,
-      sourceExt
-    );
-    finalFilename = fallbackPath.filename;
-    finalRelativePath = fallbackPath.fullRelativePath;
+    finalFilename = `${uniqueBaseName}.${sourceExt}`;
+    finalRelativePath = `${folderPath}/${finalFilename}`;
     format = sourceExt;
     targetUri = `${targetDir}${finalFilename}`;
     await FileSystem.copyAsync({
       from: normalizedSource,
       to: targetUri,
     });
+    if (normalizedSource !== targetUri) {
+      try {
+        await FileSystem.deleteAsync(normalizedSource, { idempotent: true });
+      } catch {
+        // Non-fatal cleanup of temp camera cache file
+      }
+    }
   }
 
   if (sizeBytes <= 0) {
@@ -187,23 +196,26 @@ export async function moveOrganizedParcelPhoto(
   scannedAtIso: string,
   folderName?: string | null
 ): Promise<SavedImageMeta> {
-  const existingExt = getImageExtensionFromUri(currentLocalUri);
-  const { folderPath, filename, fullRelativePath } = buildOrganizedImagePath(
+  const cleanCurrentUri = stripUriQuery(currentLocalUri);
+  const existingExt = getImageExtensionFromUri(cleanCurrentUri);
+  const { folderPath, filename } = buildOrganizedImagePath(
     newTrackingNumber,
     newCourier,
     scannedAtIso,
     folderName,
     existingExt
   );
+  const finalFilename = `${filename.replace(/\.[^.]+$/, '')}_${createUniqueCaptureSuffix()}.${existingExt}`;
+  const finalRelativePath = `${folderPath}/${finalFilename}`;
 
   const targetDir = `${getBaseDir()}${folderPath}/`;
   await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
-  const targetUri = `${targetDir}${filename}`;
+  const targetUri = `${targetDir}${finalFilename}`;
 
-  if (currentLocalUri !== targetUri) {
-    const exists = await FileSystem.getInfoAsync(currentLocalUri);
+  if (cleanCurrentUri !== targetUri) {
+    const exists = await FileSystem.getInfoAsync(cleanCurrentUri);
     if (exists.exists) {
-      await FileSystem.moveAsync({ from: currentLocalUri, to: targetUri });
+      await FileSystem.moveAsync({ from: cleanCurrentUri, to: targetUri });
     }
   }
 
@@ -213,8 +225,8 @@ export async function moveOrganizedParcelPhoto(
   return {
     localUri: targetUri,
     folderPath,
-    filename,
-    relativePath: fullRelativePath,
+    filename: finalFilename,
+    relativePath: finalRelativePath,
     sizeBytes,
     width: 0,
     height: 0,
@@ -226,7 +238,8 @@ export async function moveOrganizedParcelPhoto(
 export async function deleteLocalParcelPhoto(localUri: string | null | undefined): Promise<void> {
   if (!localUri) return;
   try {
-    await FileSystem.deleteAsync(localUri, { idempotent: true });
+    const cleanUri = stripUriQuery(localUri);
+    await FileSystem.deleteAsync(cleanUri, { idempotent: true });
   } catch {
     // Non-fatal if the local file was already removed externally
   }

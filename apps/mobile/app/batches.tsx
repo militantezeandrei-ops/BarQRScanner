@@ -126,7 +126,7 @@ export default function BatchManagementScreen() {
 
               <View className="flex-row gap-2.5 pt-3 border-t border-light-outline-variant">
                 <Pressable
-                  onPress={() => router.push('/(tabs)/scanner')}
+                  onPress={() => router.navigate('/(tabs)/scanner')}
                   className="flex-1 bg-light-primary py-2.5 rounded-md items-center"
                 >
                   <Text className="font-medium text-xs text-light-on-primary">Open scanner</Text>

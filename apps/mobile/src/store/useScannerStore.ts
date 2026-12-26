@@ -24,6 +24,7 @@ import {
 import {
   assignParcelsFolderBulk as assignParcelsFolderBulkDb,
   clearAllLocalData,
+  clearParcelLocalPhoto,
   closeBatchById,
   createBatch,
   deleteFoldersSubtree,
@@ -265,6 +266,8 @@ interface ScannerState {
     imageWidth?: number,
     imageHeight?: number
   ) => Promise<ParcelRecord | null>;
+
+  removeParcelPhoto: (parcelId: string) => Promise<ParcelRecord | null>;
 
   moveParcelListType: (id: string, listType: ParcelListType) => Promise<void>;
   clearAllData: () => Promise<void>;
@@ -1273,6 +1276,8 @@ export const useScannerStore = create<ScannerState>((set, get) => {
       const target = parcelByIdIndex.get(parcelId) ?? get().parcels.find((p) => p.id === parcelId);
       if (!target) return null;
 
+      const previousLocalUri = target.localImageUri;
+
       const saved = await saveOrganizedParcelPhoto(
         capturedPhotoPath,
         target.trackingNumber,
@@ -1294,6 +1299,10 @@ export const useScannerStore = create<ScannerState>((set, get) => {
         imageFilename: saved.filename,
         remoteImagePath: saved.relativePath,
       });
+
+      if (previousLocalUri && previousLocalUri !== saved.localUri) {
+        await deleteLocalParcelPhoto(previousLocalUri);
+      }
 
       const updated: ParcelRecord = {
         ...target,
@@ -1328,6 +1337,15 @@ export const useScannerStore = create<ScannerState>((set, get) => {
         return {
           parcels: s.parcels.map((p) => (p.id === parcelId ? updated : p)),
           folderParcels: s.folderParcels.map((p) => (p.id === parcelId ? updated : p)),
+          activeBatch:
+            !previousLocalUri && s.activeBatch && s.activeBatch.id === target.batchId
+              ? { ...s.activeBatch, imageCount: s.activeBatch.imageCount + 1 }
+              : s.activeBatch,
+          batches: !previousLocalUri
+            ? s.batches.map((b) =>
+                b.id === target.batchId ? { ...b, imageCount: b.imageCount + 1 } : b
+              )
+            : s.batches,
           lastFeedback: nextFeedback,
         };
       });
@@ -1340,6 +1358,71 @@ export const useScannerStore = create<ScannerState>((set, get) => {
           : `Allow Photos access · ${formatTag}`,
         badge: saved.savedToGallery ? 'GAL' : formatTag,
         actionRoute: `/viewer/${parcelId}`,
+      });
+
+      return updated;
+    },
+
+    removeParcelPhoto: async (parcelId) => {
+      const target = parcelByIdIndex.get(parcelId) ?? get().parcels.find((p) => p.id === parcelId);
+      if (!target) return null;
+
+      const prevUri = target.localImageUri;
+      if (prevUri) {
+        await deleteLocalParcelPhoto(prevUri);
+      }
+      await clearParcelLocalPhoto(parcelId);
+
+      const updated: ParcelRecord = {
+        ...target,
+        localImageUri: null,
+        imageSizeBytes: 0,
+        imageWidth: 0,
+        imageHeight: 0,
+      };
+      parcelByIdIndex.set(parcelId, updated);
+      const trackingKey = updated.trackingNumber.trim();
+      if (trackingIndex.get(trackingKey)?.id === parcelId) {
+        trackingIndex.set(trackingKey, updated);
+      }
+
+      set((s) => {
+        const currentFeedback = s.lastFeedback;
+        const nextFeedback =
+          currentFeedback && currentFeedback.parcel.id === parcelId
+            ? {
+                ...currentFeedback,
+                parcel: updated,
+              }
+            : currentFeedback && currentFeedback.originalParcel?.id === parcelId
+            ? {
+                ...currentFeedback,
+                originalParcel: updated,
+              }
+            : currentFeedback;
+        return {
+          parcels: s.parcels.map((p) => (p.id === parcelId ? updated : p)),
+          folderParcels: s.folderParcels.map((p) => (p.id === parcelId ? updated : p)),
+          activeBatch:
+            prevUri && s.activeBatch && s.activeBatch.id === target.batchId
+              ? { ...s.activeBatch, imageCount: Math.max(0, s.activeBatch.imageCount - 1) }
+              : s.activeBatch,
+          batches: prevUri
+            ? s.batches.map((b) =>
+                b.id === target.batchId
+                  ? { ...b, imageCount: Math.max(0, b.imageCount - 1) }
+                  : b
+              )
+            : s.batches,
+          lastFeedback: nextFeedback,
+        };
+      });
+
+      useNotificationStore.getState().notify({
+        type: 'info',
+        title: 'Photo Deleted',
+        subtitle: `${target.trackingNumber} kept`,
+        badge: 'IMG',
       });
 
       return updated;

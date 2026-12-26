@@ -49,7 +49,7 @@ const SAME_CODE_REARM_MS = 2500;
 const IGNORED_NOTICE_THROTTLE_MS = 2200;
 const WRONG_COURIER_THROTTLE_MS = 2200;
 const RETICLE_ROI_MARGIN_PX = 36;
-const MAX_CAMERA_AUTO_RECOVERIES = 2;
+const MAX_CAMERA_AUTO_RECOVERIES = 3;
 
 // Pass all 13 Android-supported ML Kit formats to prevent libbarhopper_v3.so
 // aborting with "Check failed: recognition_options.HasBarcodeFormat(CODE_93)"
@@ -107,6 +107,11 @@ export default function LiveScannerScreen() {
   const reticleRectRef = useRef<RectBox | null>(null);
   const consensusRef = useRef<ScanConsensusState | null>(null);
   const cameraRecoveryCountRef = useRef<number>(0);
+  const cameraStartedRef = useRef(false);
+  const wasFocusedRef = useRef(false);
+  const focusCameraTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cameraWatchdogTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reticleMeasureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeFrameCodeRef = useRef<{
     value: string;
@@ -122,6 +127,7 @@ export default function LiveScannerScreen() {
   const isProcessingRef = useRef(false);
 
   const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
+  const [cameraMounted, setCameraMounted] = useState(false);
   const [cameraSessionKey, setCameraSessionKey] = useState(0);
   const [isCapturingPhoto, setIsCapturingPhoto] = useState(false);
   const [ignoredNotice, setIgnoredNotice] = useState<string | null>(null);
@@ -188,7 +194,9 @@ export default function LiveScannerScreen() {
   const isAppActiveRef = useRef(isAppActive);
   const continuousAutoScanRef = useRef(settings.continuousAutoScan);
   const duplicateSoundEnabledRef = useRef(settings.duplicateSoundEnabled);
+  const hasActiveCaptureTarget = Boolean(activeCaptureId && captureTargetParcel);
   const activeCaptureIdRef = useRef(activeCaptureId);
+  const hasActiveCaptureTargetRef = useRef(hasActiveCaptureTarget);
   const isCapturingPhotoRef = useRef(isCapturingPhoto);
   const activeListTypeRef = useRef(activeListType);
   const activeFolderRef = useRef(activeFolder);
@@ -201,6 +209,7 @@ export default function LiveScannerScreen() {
   continuousAutoScanRef.current = settings.continuousAutoScan;
   duplicateSoundEnabledRef.current = settings.duplicateSoundEnabled;
   activeCaptureIdRef.current = activeCaptureId;
+  hasActiveCaptureTargetRef.current = hasActiveCaptureTarget;
   isCapturingPhotoRef.current = isCapturingPhoto;
   activeListTypeRef.current = activeListType;
   activeFolderRef.current = activeFolder;
@@ -229,12 +238,40 @@ export default function LiveScannerScreen() {
   }, [params.captureForId]);
 
   useEffect(() => {
+    if (activeCaptureId && !captureTargetParcel) {
+      setActiveCaptureId(null);
+      router.setParams({ captureForId: undefined });
+    }
+  }, [activeCaptureId, captureTargetParcel, router]);
+
+  useEffect(() => {
+    const wasFocused = wasFocusedRef.current;
+    wasFocusedRef.current = isFocused;
+    if (wasFocused && !isFocused) {
+      setFolderModalOpen(false);
+      if (activeCaptureIdRef.current) {
+        setActiveCaptureId(null);
+        router.setParams({ captureForId: undefined });
+      }
+    }
+  }, [isFocused, router]);
+
+  useEffect(() => {
     return () => {
       if (ignoredTimerRef.current) {
         clearTimeout(ignoredTimerRef.current);
       }
       if (wrongTimerRef.current) {
         clearTimeout(wrongTimerRef.current);
+      }
+      if (focusCameraTimerRef.current) {
+        clearTimeout(focusCameraTimerRef.current);
+      }
+      if (cameraWatchdogTimerRef.current) {
+        clearTimeout(cameraWatchdogTimerRef.current);
+      }
+      if (reticleMeasureTimerRef.current) {
+        clearTimeout(reticleMeasureTimerRef.current);
       }
       activeBoxAnimRef.current?.stop();
     };
@@ -322,10 +359,11 @@ export default function LiveScannerScreen() {
   const reticleSize = Math.min(screenWidth - 64, screenHeight < 740 ? 216 : 256);
   const device = useCameraDevice('back');
   const cameraFormat = useCameraFormat(device, [
-    { photoAspectRatio: 1 },
-    { photoResolution: { width: 1440, height: 1440 } },
     { videoResolution: { width: 1280, height: 720 } },
+    { photoResolution: { width: 1440, height: 1440 } },
+    { photoAspectRatio: 1 },
   ]);
+  const shouldRunCamera = hasPermission && Boolean(device) && isFocused && isAppActive;
   const cameraZoom = device
     ? Math.min(device.maxZoom, Math.max(device.minZoom, (device.neutralZoom ?? 1) * zoomLevel))
     : 1;
@@ -357,6 +395,95 @@ export default function LiveScannerScreen() {
     lastWrongRef.current = { key: '', at: 0 };
   }, []);
 
+  const restartCameraSession = useCallback(() => {
+    if (focusCameraTimerRef.current) {
+      clearTimeout(focusCameraTimerRef.current);
+      focusCameraTimerRef.current = null;
+    }
+    if (cameraWatchdogTimerRef.current) {
+      clearTimeout(cameraWatchdogTimerRef.current);
+      cameraWatchdogTimerRef.current = null;
+    }
+    cameraStartedRef.current = false;
+    isProcessingRef.current = false;
+    isCapturingPhotoRef.current = false;
+    setIsCapturingPhoto(false);
+    resetScannerRuntimeGuards();
+    setCameraMounted(false);
+
+    focusCameraTimerRef.current = setTimeout(() => {
+      focusCameraTimerRef.current = null;
+      if (!isFocusedRef.current || !isAppActiveRef.current) return;
+      setCameraSessionKey((k) => k + 1);
+      setCameraMounted(true);
+    }, 120);
+  }, [resetScannerRuntimeGuards]);
+
+  useEffect(() => {
+    if (focusCameraTimerRef.current) {
+      clearTimeout(focusCameraTimerRef.current);
+      focusCameraTimerRef.current = null;
+    }
+    if (cameraWatchdogTimerRef.current) {
+      clearTimeout(cameraWatchdogTimerRef.current);
+      cameraWatchdogTimerRef.current = null;
+    }
+
+    if (!shouldRunCamera) {
+      cameraStartedRef.current = false;
+      isProcessingRef.current = false;
+      isCapturingPhotoRef.current = false;
+      setIsCapturingPhoto(false);
+      setCameraMounted(false);
+      return;
+    }
+
+    cameraRecoveryCountRef.current = 0;
+    cameraStartedRef.current = false;
+    isProcessingRef.current = false;
+    isCapturingPhotoRef.current = false;
+    setIsCapturingPhoto(false);
+    resetScannerRuntimeGuards();
+
+    focusCameraTimerRef.current = setTimeout(() => {
+      focusCameraTimerRef.current = null;
+      setCameraSessionKey((k) => k + 1);
+      setCameraMounted(true);
+    }, 90);
+
+    return () => {
+      if (focusCameraTimerRef.current) {
+        clearTimeout(focusCameraTimerRef.current);
+        focusCameraTimerRef.current = null;
+      }
+    };
+  }, [shouldRunCamera, resetScannerRuntimeGuards]);
+
+  useEffect(() => {
+    if (!cameraMounted || !shouldRunCamera) {
+      return;
+    }
+    cameraWatchdogTimerRef.current = setTimeout(() => {
+      cameraWatchdogTimerRef.current = null;
+      if (
+        !cameraStartedRef.current &&
+        isFocusedRef.current &&
+        isAppActiveRef.current &&
+        cameraRecoveryCountRef.current < MAX_CAMERA_AUTO_RECOVERIES
+      ) {
+        cameraRecoveryCountRef.current += 1;
+        restartCameraSession();
+      }
+    }, 2600);
+
+    return () => {
+      if (cameraWatchdogTimerRef.current) {
+        clearTimeout(cameraWatchdogTimerRef.current);
+        cameraWatchdogTimerRef.current = null;
+      }
+    };
+  }, [cameraMounted, cameraSessionKey, shouldRunCamera, restartCameraSession]);
+
   useEffect(() => {
     if (!isPaused && isFocused) {
       resetScannerRuntimeGuards();
@@ -372,9 +499,19 @@ export default function LiveScannerScreen() {
         }
         reticleBoxRef.current?.measureInWindow((retX, retY, retW, retH) => {
           if (retW > 0 && retH > 0 && camW > 0 && camH > 0) {
+            const relX = retX - camX;
+            const relY = retY - camY;
+            if (
+              relX < -4 ||
+              relY < -4 ||
+              relX + retW > camW + 8 ||
+              relY + retH > camH + 8
+            ) {
+              return;
+            }
             const nextRect: RectBox = {
-              x: Math.round(retX - camX),
-              y: Math.round(retY - camY),
+              x: Math.round(relX),
+              y: Math.round(relY),
               width: Math.round(retW),
               height: Math.round(retH),
             };
@@ -394,6 +531,25 @@ export default function LiveScannerScreen() {
     });
   }, []);
 
+  useEffect(() => {
+    if (!isFocused) return;
+    measureReticleBounds();
+    if (reticleMeasureTimerRef.current) {
+      clearTimeout(reticleMeasureTimerRef.current);
+    }
+    reticleMeasureTimerRef.current = setTimeout(() => {
+      reticleMeasureTimerRef.current = null;
+      measureReticleBounds();
+    }, 220);
+
+    return () => {
+      if (reticleMeasureTimerRef.current) {
+        clearTimeout(reticleMeasureTimerRef.current);
+        reticleMeasureTimerRef.current = null;
+      }
+    };
+  }, [isFocused, measureReticleBounds]);
+
   const handleCameraError = useCallback(
     (error: CameraRuntimeError) => {
       if (error.code === 'permission/camera-permission-denied') return;
@@ -403,11 +559,10 @@ export default function LiveScannerScreen() {
         cameraRecoveryCountRef.current < MAX_CAMERA_AUTO_RECOVERIES
       ) {
         cameraRecoveryCountRef.current += 1;
-        resetScannerRuntimeGuards();
-        setCameraSessionKey((k) => k + 1);
+        restartCameraSession();
       }
     },
-    [resetScannerRuntimeGuards]
+    [restartCameraSession]
   );
 
   const handleTogglePause = useCallback(() => {
@@ -492,7 +647,7 @@ export default function LiveScannerScreen() {
         isPausedRef.current ||
         folderModalOpenRef.current ||
         isCapturingPhotoRef.current ||
-        Boolean(activeCaptureIdRef.current) ||
+        hasActiveCaptureTargetRef.current ||
         isProcessingRef.current
       ) {
         return;
@@ -531,7 +686,7 @@ export default function LiveScannerScreen() {
         isPausedRef.current ||
         folderModalOpenRef.current ||
         isCapturingPhotoRef.current ||
-        Boolean(activeCaptureIdRef.current) ||
+        hasActiveCaptureTargetRef.current ||
         codes.length === 0
       ) {
         return;
@@ -704,6 +859,10 @@ export default function LiveScannerScreen() {
   });
 
   const handleTapFocus = async () => {
+    if (!cameraStartedRef.current && shouldRunCamera) {
+      restartCameraSession();
+      return;
+    }
     try {
       if (cameraRef.current && device?.supportsFocus) {
         await cameraRef.current.focus({ x: 0.5, y: 0.5 });
@@ -725,13 +884,16 @@ export default function LiveScannerScreen() {
       return;
     }
 
-    const target =
+    const rawTarget =
       captureTargetParcel ??
       (lastFeedback?.type === 'success'
         ? lastFeedback.parcel
         : lastFeedback?.originalParcel ?? useScannerStore.getState().parcels[0] ?? null);
+    const liveTarget = rawTarget
+      ? useScannerStore.getState().getParcelById(rawTarget.id) ?? rawTarget
+      : null;
 
-    if (!target) {
+    if (!liveTarget) {
       useNotificationStore.getState().notify({
         type: 'info',
         title: 'Scan a waybill first',
@@ -740,7 +902,7 @@ export default function LiveScannerScreen() {
       return;
     }
 
-    if (!cameraRef.current || !device || !hasPermission) {
+    if (!cameraMounted || !cameraRef.current || !device || !hasPermission) {
       useNotificationStore.getState().notify({
         type: 'error',
         title: 'Camera unavailable',
@@ -751,15 +913,28 @@ export default function LiveScannerScreen() {
 
     isCapturingPhotoRef.current = true;
     setIsCapturingPhoto(true);
+    let captureTimeout: ReturnType<typeof setTimeout> | null = null;
     try {
-      const photo = await cameraRef.current.takePhoto({
-        flash: torchEnabled && device.hasFlash ? 'on' : 'off',
-        enableShutterSound: false,
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        captureTimeout = setTimeout(() => {
+          reject(new Error('Capture timed out'));
+        }, 12000);
       });
-      await attachLocalPhoto(target.id, photo.path, photo.width, photo.height);
+      const photo = await Promise.race([
+        cameraRef.current.takePhoto({
+          flash: torchEnabled && device.hasFlash ? 'on' : 'off',
+          enableShutterSound: false,
+        }),
+        timeoutPromise,
+      ]);
+      if (captureTimeout) {
+        clearTimeout(captureTimeout);
+        captureTimeout = null;
+      }
+      await attachLocalPhoto(liveTarget.id, photo.path, photo.width, photo.height);
       // Seed active frame code so finishing capture doesn't immediately re-beep the same label
       activeFrameCodeRef.current = {
-        value: target.trackingNumber,
+        value: liveTarget.trackingNumber,
         listType: activeListTypeRef.current,
         folderId: activeFolderRef.current?.id ?? null,
         courier: selectedCourierRef.current,
@@ -772,9 +947,13 @@ export default function LiveScannerScreen() {
       useNotificationStore.getState().notify({
         type: 'error',
         title: 'Capture failed',
-        subtitle: 'Please try again',
+        subtitle: 'Restarting camera, please try again',
       });
+      restartCameraSession();
     } finally {
+      if (captureTimeout) {
+        clearTimeout(captureTimeout);
+      }
       isCapturingPhotoRef.current = false;
       setIsCapturingPhoto(false);
     }
@@ -836,20 +1015,43 @@ export default function LiveScannerScreen() {
         className="absolute inset-0 bg-dark-surface"
       >
         {hasPermission && device ? (
-          <Camera
-            key={cameraSessionKey}
-            ref={cameraRef}
-            style={{ flex: 1 }}
-            device={device}
-            format={cameraFormat}
-            photoQualityBalance="speed"
-            isActive={isFocused && isAppActive}
-            photo={true}
-            torch={torchEnabled && device.hasTorch ? 'on' : 'off'}
-            zoom={cameraZoom}
-            codeScanner={codeScanner}
-            onError={handleCameraError}
-          />
+          cameraMounted ? (
+            <Camera
+              key={cameraSessionKey}
+              ref={cameraRef}
+              style={{ flex: 1 }}
+              device={device}
+              format={cameraFormat}
+              photoQualityBalance="speed"
+              androidPreviewViewType="texture-view"
+              isActive={isFocused && isAppActive}
+              photo={true}
+              torch={torchEnabled && device.hasTorch ? 'on' : 'off'}
+              zoom={cameraZoom}
+              codeScanner={codeScanner}
+              onStarted={() => {
+                cameraStartedRef.current = true;
+                cameraRecoveryCountRef.current = 0;
+                if (cameraWatchdogTimerRef.current) {
+                  clearTimeout(cameraWatchdogTimerRef.current);
+                  cameraWatchdogTimerRef.current = null;
+                }
+              }}
+              onPreviewStarted={() => {
+                cameraStartedRef.current = true;
+                if (cameraWatchdogTimerRef.current) {
+                  clearTimeout(cameraWatchdogTimerRef.current);
+                  cameraWatchdogTimerRef.current = null;
+                }
+              }}
+              onStopped={() => {
+                cameraStartedRef.current = false;
+              }}
+              onError={handleCameraError}
+            />
+          ) : (
+            <View className="flex-1 bg-dark-surface" />
+          )
         ) : (
           <View className="flex-1 items-center justify-center px-6 bg-dark-surface-container-lowest">
             <MaterialIcons name="videocam-off" size={44} color="#475569" />

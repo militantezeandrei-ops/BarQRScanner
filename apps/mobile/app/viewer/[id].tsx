@@ -14,7 +14,7 @@ export default function FullScreenParcelImageViewerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const parcel = useScannerStore((s) => (id ? s.getParcelById(id) : null));
-  const removeParcel = useScannerStore((s) => s.removeParcel);
+  const removeParcelPhoto = useScannerStore((s) => s.removeParcelPhoto);
 
   const [zoom, setZoom] = useState<ZoomMode>(1);
   const localImageUri = parcel?.localImageUri ?? null;
@@ -32,7 +32,7 @@ export default function FullScreenParcelImageViewerScreen() {
   }
 
   const handleCapturePhoto = () => {
-    router.replace({ pathname: '/(tabs)/scanner', params: { captureForId: parcel.id } });
+    router.navigate({ pathname: '/(tabs)/scanner', params: { captureForId: parcel.id } });
   };
 
   const handleShare = async () => {
@@ -61,18 +61,23 @@ export default function FullScreenParcelImageViewerScreen() {
     }
   };
 
-  const handleDelete = () => {
-    Alert.alert('Delete record', `Remove ${parcel.trackingNumber}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          await removeParcel(parcel.id);
-          router.back();
+  const handleDeletePhoto = () => {
+    if (!localImageUri) return;
+    Alert.alert(
+      'Delete photo',
+      `Delete only the photo for ${parcel.trackingNumber}? The tracking number will be kept.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Photo',
+          style: 'destructive',
+          onPress: async () => {
+            await removeParcelPhoto(parcel.id);
+            setZoom(1);
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
 
   return (
@@ -94,9 +99,13 @@ export default function FullScreenParcelImageViewerScreen() {
           </Text>
         </View>
 
-        <Pressable onPress={handleDelete} accessibilityLabel="Delete record" className="p-1">
-          <MaterialIcons name="delete" size={22} color="#F87171" />
-        </Pressable>
+        {localImageUri ? (
+          <Pressable onPress={handleDeletePhoto} accessibilityLabel="Delete photo" className="p-1">
+            <MaterialIcons name="delete" size={22} color="#F87171" />
+          </Pressable>
+        ) : (
+          <View className="w-8" />
+        )}
       </View>
 
       {/* Main Canvas */}
@@ -110,6 +119,7 @@ export default function FullScreenParcelImageViewerScreen() {
               contentContainerStyle={{ alignItems: 'center', justifyContent: 'center', flexGrow: 1 }}
             >
               <Image
+                key={localImageUri}
                 source={{ uri: localImageUri }}
                 resizeMode="contain"
                 style={{
@@ -192,11 +202,19 @@ export default function FullScreenParcelImageViewerScreen() {
             </Pressable>
 
             <Pressable
+              onPress={handleCapturePhoto}
+              className="flex-1 flex-row items-center justify-center gap-1.5 bg-dark-surface-container border border-dark-outline py-3 rounded-md"
+            >
+              <MaterialIcons name="photo-camera" size={18} color="#F8FAFC" />
+              <Text className="font-medium text-xs text-dark-on-surface">Retake</Text>
+            </Pressable>
+
+            <Pressable
               onPress={() => void handleSaveToDevice()}
               className="flex-1 flex-row items-center justify-center gap-1.5 bg-emerald py-3 rounded-md"
             >
               <MaterialIcons name="download" size={18} color="#002113" />
-              <Text className="font-medium text-xs text-on-emerald">Save to Photos</Text>
+              <Text className="font-medium text-xs text-on-emerald">Save</Text>
             </Pressable>
           </View>
         </View>

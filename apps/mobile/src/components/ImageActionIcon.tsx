@@ -53,7 +53,7 @@ export function ImageActionIcon({
     if (hasImage) {
       router.push({ pathname: '/viewer/[id]', params: { id: parcelId } });
     } else {
-      router.push({ pathname: '/(tabs)/scanner', params: { captureForId: parcelId } });
+      router.navigate({ pathname: '/(tabs)/scanner', params: { captureForId: parcelId } });
     }
   };
 

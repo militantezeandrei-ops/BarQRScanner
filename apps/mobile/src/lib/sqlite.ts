@@ -748,20 +748,58 @@ export async function updateParcelLocalPhoto(
   }
 ): Promise<void> {
   const db = await getDatabase();
-  await db.runAsync(
-    `UPDATE parcels
-     SET local_image_uri = ?, image_size_bytes = ?, image_width = ?, image_height = ?, image_filename = ?, remote_image_path = ?
-     WHERE id = ?`,
-    [
-      photo.localImageUri,
-      photo.imageSizeBytes,
-      photo.imageWidth,
-      photo.imageHeight,
-      photo.imageFilename,
-      photo.remoteImagePath,
-      id,
-    ]
-  );
+  await runSerializedTransaction(db, async () => {
+    const existing = await db.getFirstAsync<{
+      batch_id: string;
+      local_image_uri: string | null;
+    }>(`SELECT batch_id, local_image_uri FROM parcels WHERE id = ? LIMIT 1`, [id]);
+
+    await db.runAsync(
+      `UPDATE parcels
+       SET local_image_uri = ?, image_size_bytes = ?, image_width = ?, image_height = ?, image_filename = ?, remote_image_path = ?
+       WHERE id = ?`,
+      [
+        photo.localImageUri,
+        photo.imageSizeBytes,
+        photo.imageWidth,
+        photo.imageHeight,
+        photo.imageFilename,
+        photo.remoteImagePath,
+        id,
+      ]
+    );
+
+    if (existing && !existing.local_image_uri) {
+      await db.runAsync(
+        `UPDATE batches SET image_count = image_count + 1 WHERE id = ?`,
+        [existing.batch_id]
+      );
+    }
+  });
+}
+
+export async function clearParcelLocalPhoto(id: string): Promise<void> {
+  const db = await getDatabase();
+  await runSerializedTransaction(db, async () => {
+    const row = await db.getFirstAsync<{
+      batch_id: string;
+      local_image_uri: string | null;
+    }>(`SELECT batch_id, local_image_uri FROM parcels WHERE id = ? LIMIT 1`, [id]);
+
+    await db.runAsync(
+      `UPDATE parcels
+       SET local_image_uri = NULL, image_size_bytes = 0, image_width = 0, image_height = 0
+       WHERE id = ?`,
+      [id]
+    );
+
+    if (row && row.local_image_uri) {
+      await db.runAsync(
+        `UPDATE batches SET image_count = MAX(0, image_count - 1) WHERE id = ?`,
+        [row.batch_id]
+      );
+    }
+  });
 }
 
 export async function clearAllLocalData(): Promise<void> {

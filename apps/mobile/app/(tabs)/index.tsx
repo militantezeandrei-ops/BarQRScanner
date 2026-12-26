@@ -764,7 +764,7 @@ export default function FileExplorerScreen() {
     (folderId: string) => {
       setViewingUnfiled(false);
       setActiveFolder(activeListType, folderId);
-      router.push('/(tabs)/scanner');
+      router.navigate('/(tabs)/scanner');
     },
     [activeListType, setActiveFolder, router]
   );
@@ -774,7 +774,7 @@ export default function FileExplorerScreen() {
       setViewingUnfiled(false);
       setActiveFolder(activeListType, rootSummary.activeBatchFolder.id);
     }
-    router.push('/(tabs)/scanner');
+    router.navigate('/(tabs)/scanner');
   }, [rootSummary.activeBatchFolder, activeListType, setActiveFolder, router]);
 
   // Build table rows ONLY when inside a folder or viewing Unfiled
@@ -1167,7 +1167,7 @@ export default function FileExplorerScreen() {
   const handlePhotoPress = useCallback(
     (id: string, hasImage: boolean) => {
       if (hasImage) router.push({ pathname: '/viewer/[id]', params: { id } });
-      else router.push({ pathname: '/(tabs)/scanner', params: { captureForId: id } });
+      else router.navigate({ pathname: '/(tabs)/scanner', params: { captureForId: id } });
     },
     [router]
   );
@@ -1601,7 +1601,7 @@ export default function FileExplorerScreen() {
           {activeFolder ? (
             <View className="flex-row items-center gap-1 shrink-0">
               <Pressable
-                onPress={() => router.push('/(tabs)/scanner')}
+                onPress={() => router.navigate('/(tabs)/scanner')}
                 style={{ backgroundColor: accentColor }}
                 className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-full active:opacity-85"
               >
@@ -1887,7 +1887,7 @@ export default function FileExplorerScreen() {
                 </Text>
                 {activeFolder ? (
                   <Pressable
-                    onPress={() => router.push('/(tabs)/scanner')}
+                    onPress={() => router.navigate('/(tabs)/scanner')}
                     style={[styles.emptyScanBtn, { backgroundColor: accentColor }]}
                   >
                     <MaterialIcons name="qr-code-scanner" size={16} color={accentText} />
@@ -1968,7 +1968,7 @@ export default function FileExplorerScreen() {
             anyCourier,
             setActive: true,
           });
-          router.push('/(tabs)/scanner');
+          router.navigate('/(tabs)/scanner');
           return created;
         }}
         onRename={renameFolder}
